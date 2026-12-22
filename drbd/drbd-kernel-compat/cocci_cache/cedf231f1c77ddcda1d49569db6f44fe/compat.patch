@@ -1,0 +1,4788 @@
+warning: rule starting on line 180, node 53: decl:mapped[1,2,24,25,26] in recv_dless_read may be inconsistently modified
+warning: rule starting on line 180, node 56: kunmap_local(...)[1,2,24,25,29] in recv_dless_read may be inconsistently modified
+warning: rule starting on line 205, node 17: kunmap_local(...)[1,2,5,6,10] in __drbd_csum_bio may be inconsistently modified
+warning: rule starting on line 205, node 15: src = ... ;[1,2,5,6,8] in __drbd_csum_bio may be inconsistently modified
+warning: dtt_send_bio_rule, node 15: err = ... ;[1,2,5,6,8] in dtt_send_bio may be inconsistently modified
+--- drbd-headers/linux/drbd_nl_gen.h
++++ /tmp/cocci-output-868632-3133c4-drbd_nl_gen.h
+@@ -9,6 +9,7 @@
+ 
+ #include <net/netlink.h>
+ #include <net/genetlink.h>
++extern const struct nla_policy drbd_tla_nl_policy[];
+ 
+ #include <uapi/linux/drbd_genl.h>
+ #include <linux/drbd.h>
+@@ -40,10 +41,10 @@ extern const struct nla_policy drbd_susp
+ /* Ops table for drbd */
+ extern const struct genl_ops drbd_nl_ops[42];
+ 
+-int drbd_pre_doit(const struct genl_split_ops *ops, struct sk_buff *skb,
++int drbd_pre_doit(const struct genl_ops *ops, struct sk_buff *skb,
+ 		  struct genl_info *info);
+ void
+-drbd_post_doit(const struct genl_split_ops *ops, struct sk_buff *skb,
++drbd_post_doit(const struct genl_ops *ops, struct sk_buff *skb,
+ 	       struct genl_info *info);
+ int drbd_nl_get_devices_done(struct netlink_callback *cb);
+ int drbd_nl_get_connections_done(struct netlink_callback *cb);
+--- drbd-kernel-compat/handshake/genl.h
++++ /tmp/cocci-output-868632-294109-genl.h
+@@ -8,6 +8,7 @@
+ 
+ #include <net/netlink.h>
+ #include <net/genetlink.h>
++extern const struct nla_policy drbd_tla_nl_policy[];
+ 
+ #include <uapi/linux/handshake.h>
+ 
+--- ./drbd-84/drbd_nl_gen.h
++++ /tmp/cocci-output-868632-be55f5-drbd_nl_gen.h
+@@ -5,6 +5,7 @@
+ 
+ #include <net/netlink.h>
+ #include <net/genetlink.h>
++extern const struct nla_policy drbd_tla_nl_policy[];
+ 
+ #include <uapi/linux/drbd_genl.h>
+ #include <linux/drbd.h>
+@@ -31,12 +32,12 @@ extern const struct nla_policy drbd_set_
+ extern const struct nla_policy drbd_start_ov_parms_nl_policy[DRBD_A_START_OV_PARMS_OV_STOP_SECTOR + 1];
+ 
+ /* Ops table for drbd */
+-extern const struct genl_split_ops drbd_nl_ops[32];
++extern const struct genl_ops drbd_nl_ops[32];
+ 
+-int drbd_pre_doit(const struct genl_split_ops *ops, struct sk_buff *skb,
++int drbd_pre_doit(const struct genl_ops *ops, struct sk_buff *skb,
+ 		  struct genl_info *info);
+ void
+-drbd_post_doit(const struct genl_split_ops *ops, struct sk_buff *skb,
++drbd_post_doit(const struct genl_ops *ops, struct sk_buff *skb,
+ 	       struct genl_info *info);
+ int drbd_adm_dump_devices_done(struct netlink_callback *cb);
+ int drbd_adm_dump_connections_done(struct netlink_callback *cb);
+--- ./drbd_int.h
++++ /tmp/cocci-output-868632-0aa667-drbd_int.h
+@@ -1027,9 +1027,7 @@ struct drbd_md {
+ 
+ struct drbd_backing_dev {
+ 	struct block_device *backing_bdev;
+-	struct file *backing_bdev_file;
+ 	struct block_device *md_bdev;
+-	struct file *f_md_bdev;
+ 	struct drbd_md md;
+ 	struct drbd_disk_conf __rcu *disk_conf; /* RCU, for updates: resource->conf_update */
+ 	sector_t known_size; /* last known size of that backing device */
+@@ -1071,7 +1069,7 @@ struct fifo_buffer {
+ 	unsigned int head_index;
+ 	unsigned int size;
+ 	int total; /* sum of all values */
+-	int values[] __counted_by(size);
++	int values[];
+ };
+ struct fifo_buffer *fifo_alloc(unsigned int fifo_size);
+ 
+@@ -2129,6 +2127,7 @@ struct drbd_device {
+ 
+ 	struct rcu_head rcu;
+ 	struct work_struct finalize_work;
++	struct super_block *frozen_super_block;
+ };
+ 
+ /* Per-peer CURRENT_UUID_UNCONFIRMED clear; defined in drbd_req.c. */
+@@ -2713,7 +2712,7 @@ void do_submit(struct work_struct *ws);
+ #endif
+ void __drbd_make_request(struct drbd_device *device, struct bio *bio,
+ 			 ktime_t start_kt, unsigned long start_jif);
+-void drbd_submit_bio(struct bio *bio);
++blk_qc_t drbd_make_request(struct request_queue *q, struct bio *bio);
+ 
+ enum drbd_force_detach_flags {
+ 	DRBD_READ_ERROR,
+@@ -2794,7 +2793,7 @@ void *drbd_md_get_buffer(struct drbd_dev
+ void drbd_md_put_buffer(struct drbd_device *device);
+ int drbd_md_sync_page_io(struct drbd_device *device,
+ 			 struct drbd_backing_dev *bdev, sector_t sector,
+-			 enum req_op op);
++			 unsigned int op);
+ bool drbd_al_active(struct drbd_device *device, sector_t sector,
+ 		    unsigned int size);
+ void drbd_ov_out_of_sync_found(struct drbd_peer_device *peer_device,
+@@ -2950,7 +2949,7 @@ void drbd_remove_peer_req_interval(struc
+ int drbd_free_peer_reqs(struct drbd_connection *connection,
+ 			struct list_head *list);
+ struct drbd_peer_request *drbd_alloc_peer_req(struct drbd_peer_device *peer_device, gfp_t gfp_mask,
+-					      size_t size, blk_opf_t opf);
++					      size_t size, unsigned int opf);
+ void drbd_free_peer_req(struct drbd_peer_request *peer_req);
+ void drbd_peer_req_strip_bio(struct drbd_peer_request *peer_req);
+ int drbd_connected(struct drbd_peer_device *peer_device);
+@@ -2993,7 +2992,7 @@ void drbd_init_connect_state(struct drbd
+ 
+ static inline sector_t drbd_get_capacity(struct block_device *bdev)
+ {
+-	return bdev ? bdev_nr_sectors(bdev) : 0;
++	return bdev ? i_size_read(bdev->bd_inode) >> 9 : 0;
+ }
+ 
+ /* sets the number of 512 byte sectors of our virtual device */
+@@ -3009,7 +3008,7 @@ static inline void drbd_submit_bio_noacc
+ 		bio->bi_status = BLK_STS_IOERR;
+ 		bio_endio(bio);
+ 	} else {
+-		submit_bio_noacct(bio);
++		generic_make_request(bio);
+ 	}
+ }
+ 
+--- drbd-headers/linux/drbd_nl_defaults.c
++++ /tmp/cocci-output-868632-182591-drbd_nl_defaults.c
+@@ -6,11 +6,13 @@
+  * tools/net/ynl cannot regenerate this file.
+  */
+ 
++#include "drbd_wrappers.h"
+ #include <linux/drbd_nl_types.h>
+ #include <linux/string.h>
+ 
+ #include <linux/drbd.h>
+ #include <linux/drbd_limits.h>
++#define MSG_SPLICE_PAGES 0x8000000
+ 
+ void drbd_set_nl_cfg_context_defaults(struct drbd_nl_cfg_context *x)
+ {
+--- drbd-headers/linux/drbd_nl_gen.c
++++ /tmp/cocci-output-868632-c118f4-drbd_nl_gen.c
+@@ -5,8 +5,10 @@
+ /* YNL-ARG --no-defaults */
+ /* To regenerate run: tools/net/ynl/ynl-regen.sh */
+ 
++#include "drbd_wrappers.h"
+ #include <net/netlink.h>
+ #include <net/genetlink.h>
++extern const struct nla_policy drbd_tla_nl_policy[];
+ 
+ #include <linux/kernel.h>
+ #include <linux/slab.h>
+@@ -15,6 +17,7 @@
+ #include <uapi/linux/drbd_genl.h>
+ #include <linux/drbd.h>
+ #include <linux/drbd_limits.h>
++#define MSG_SPLICE_PAGES 0x8000000
+ 
+ /* Common nested types */
+ const struct nla_policy drbd_attach_parms_nl_policy[DRBD_A_ATTACH_PARMS_ATTACH_DISCARD_MY_DATA + 1] = {
+@@ -71,8 +74,12 @@ const struct nla_policy drbd_disk_conf_n
+ const struct nla_policy drbd_drbd_cfg_context_nl_policy[DRBD_A_DRBD_CFG_CONTEXT_CTX_PEER_NODE_ID + 1] = {
+ 	[DRBD_A_DRBD_CFG_CONTEXT_CTX_VOLUME] = { .type = NLA_U32, },
+ 	[DRBD_A_DRBD_CFG_CONTEXT_CTX_RESOURCE_NAME] = { .type = NLA_NUL_STRING, .len = 128, },
+-	[DRBD_A_DRBD_CFG_CONTEXT_CTX_MY_ADDR] = NLA_POLICY_MAX_LEN(128),
+-	[DRBD_A_DRBD_CFG_CONTEXT_CTX_PEER_ADDR] = NLA_POLICY_MAX_LEN(128),
++	[DRBD_A_DRBD_CFG_CONTEXT_CTX_MY_ADDR] = {
++		.type = NLA_BINARY, .len = 128
++		},
++	[DRBD_A_DRBD_CFG_CONTEXT_CTX_PEER_ADDR] = {
++		.type = NLA_BINARY, .len = 128
++		},
+ 	[DRBD_A_DRBD_CFG_CONTEXT_CTX_CONN_NAME] = { .type = NLA_NUL_STRING, .len = SHARED_SECRET_MAX, },
+ 	[DRBD_A_DRBD_CFG_CONTEXT_CTX_PEER_NODE_ID] = { .type = NLA_U32, },
+ };
+@@ -138,8 +145,12 @@ const struct nla_policy drbd_new_c_uuid_
+ };
+ 
+ const struct nla_policy drbd_path_parms_nl_policy[DRBD_A_PATH_PARMS_PEER_ADDR + 1] = {
+-	[DRBD_A_PATH_PARMS_MY_ADDR] = NLA_POLICY_MAX_LEN(128),
+-	[DRBD_A_PATH_PARMS_PEER_ADDR] = NLA_POLICY_MAX_LEN(128),
++	[DRBD_A_PATH_PARMS_MY_ADDR] = {
++		.type = NLA_BINARY, .len = 128
++		},
++	[DRBD_A_PATH_PARMS_PEER_ADDR] = {
++		.type = NLA_BINARY, .len = 128
++		},
+ };
+ 
+ const struct nla_policy drbd_peer_device_conf_nl_policy[DRBD_A_PEER_DEVICE_CONF_PEER_TIEBREAKER + 1] = {
+@@ -199,387 +210,131 @@ const struct nla_policy drbd_suspend_io_
+ 	[DRBD_A_SUSPEND_IO_PARMS_FLUSH_TO_PEERS] = { .type = NLA_U8, },
+ };
+ 
+-/* DRBD_ADM_NEW_MINOR - do */
+-static const struct nla_policy drbd_new_minor_nl_policy[DRBD_NLA_DEVICE_CONF + 1] = {
+-	[DRBD_NLA_CFG_CONTEXT] = NLA_POLICY_NESTED(drbd_drbd_cfg_context_nl_policy),
+-	[DRBD_NLA_DEVICE_CONF] = NLA_POLICY_NESTED(drbd_device_conf_nl_policy),
+-};
+-
+-/* DRBD_ADM_DEL_MINOR - do */
+-static const struct nla_policy drbd_del_minor_nl_policy[DRBD_NLA_CFG_CONTEXT + 1] = {
+-	[DRBD_NLA_CFG_CONTEXT] = NLA_POLICY_NESTED(drbd_drbd_cfg_context_nl_policy),
+-};
+-
+-/* DRBD_ADM_NEW_RESOURCE - do */
+-static const struct nla_policy drbd_new_resource_nl_policy[DRBD_NLA_RESOURCE_OPTS + 1] = {
+-	[DRBD_NLA_CFG_CONTEXT] = NLA_POLICY_NESTED(drbd_drbd_cfg_context_nl_policy),
+-	[DRBD_NLA_RESOURCE_OPTS] = NLA_POLICY_NESTED(drbd_res_opts_nl_policy),
+-};
+-
+-/* DRBD_ADM_DEL_RESOURCE - do */
+-static const struct nla_policy drbd_del_resource_nl_policy[DRBD_NLA_CFG_CONTEXT + 1] = {
+-	[DRBD_NLA_CFG_CONTEXT] = NLA_POLICY_NESTED(drbd_drbd_cfg_context_nl_policy),
+-};
+-
+-/* DRBD_ADM_RESOURCE_OPTS - do */
+-static const struct nla_policy drbd_resource_opts_nl_policy[DRBD_NLA_RESOURCE_OPTS + 1] = {
+-	[DRBD_NLA_CFG_CONTEXT] = NLA_POLICY_NESTED(drbd_drbd_cfg_context_nl_policy),
+-	[DRBD_NLA_RESOURCE_OPTS] = NLA_POLICY_NESTED(drbd_res_opts_nl_policy),
+-};
+-
+-/* DRBD_ADM_CONNECT - do */
+-static const struct nla_policy drbd_connect_nl_policy[DRBD_NLA_CONNECT_PARMS + 1] = {
+-	[DRBD_NLA_CFG_CONTEXT] = NLA_POLICY_NESTED(drbd_drbd_cfg_context_nl_policy),
+-	[DRBD_NLA_CONNECT_PARMS] = NLA_POLICY_NESTED(drbd_connect_parms_nl_policy),
+-};
+-
+-/* DRBD_ADM_DISCONNECT - do */
+-static const struct nla_policy drbd_disconnect_nl_policy[DRBD_NLA_DISCONNECT_PARMS + 1] = {
+-	[DRBD_NLA_CFG_CONTEXT] = NLA_POLICY_NESTED(drbd_drbd_cfg_context_nl_policy),
+-	[DRBD_NLA_DISCONNECT_PARMS] = NLA_POLICY_NESTED(drbd_disconnect_parms_nl_policy),
+-};
+-
+-/* DRBD_ADM_ATTACH - do */
+-static const struct nla_policy drbd_attach_nl_policy[DRBD_NLA_ATTACH_PARMS + 1] = {
+-	[DRBD_NLA_CFG_CONTEXT] = NLA_POLICY_NESTED(drbd_drbd_cfg_context_nl_policy),
+-	[DRBD_NLA_DISK_CONF] = NLA_POLICY_NESTED(drbd_disk_conf_nl_policy),
+-	[DRBD_NLA_ATTACH_PARMS] = NLA_POLICY_NESTED(drbd_attach_parms_nl_policy),
+-};
+-
+-/* DRBD_ADM_RESIZE - do */
+-static const struct nla_policy drbd_resize_nl_policy[DRBD_NLA_RESIZE_PARMS + 1] = {
+-	[DRBD_NLA_CFG_CONTEXT] = NLA_POLICY_NESTED(drbd_drbd_cfg_context_nl_policy),
+-	[DRBD_NLA_RESIZE_PARMS] = NLA_POLICY_NESTED(drbd_resize_parms_nl_policy),
+-};
+-
+-/* DRBD_ADM_PRIMARY - do */
+-static const struct nla_policy drbd_primary_nl_policy[DRBD_NLA_SET_ROLE_PARMS + 1] = {
+-	[DRBD_NLA_CFG_CONTEXT] = NLA_POLICY_NESTED(drbd_drbd_cfg_context_nl_policy),
+-	[DRBD_NLA_SET_ROLE_PARMS] = NLA_POLICY_NESTED(drbd_set_role_parms_nl_policy),
+-};
+-
+-/* DRBD_ADM_SECONDARY - do */
+-static const struct nla_policy drbd_secondary_nl_policy[DRBD_NLA_SET_ROLE_PARMS + 1] = {
+-	[DRBD_NLA_CFG_CONTEXT] = NLA_POLICY_NESTED(drbd_drbd_cfg_context_nl_policy),
+-	[DRBD_NLA_SET_ROLE_PARMS] = NLA_POLICY_NESTED(drbd_set_role_parms_nl_policy),
+-};
+-
+-/* DRBD_ADM_NEW_C_UUID - do */
+-static const struct nla_policy drbd_new_c_uuid_nl_policy[DRBD_NLA_NEW_C_UUID_PARMS + 1] = {
+-	[DRBD_NLA_CFG_CONTEXT] = NLA_POLICY_NESTED(drbd_drbd_cfg_context_nl_policy),
+-	[DRBD_NLA_NEW_C_UUID_PARMS] = NLA_POLICY_NESTED(drbd_new_c_uuid_parms_nl_policy),
+-};
+-
+-/* DRBD_ADM_START_OV - do */
+-static const struct nla_policy drbd_start_ov_nl_policy[DRBD_NLA_START_OV_PARMS + 1] = {
+-	[DRBD_NLA_CFG_CONTEXT] = NLA_POLICY_NESTED(drbd_drbd_cfg_context_nl_policy),
+-	[DRBD_NLA_START_OV_PARMS] = NLA_POLICY_NESTED(drbd_start_ov_parms_nl_policy),
+-};
+-
+-/* DRBD_ADM_DETACH - do */
+-static const struct nla_policy drbd_detach_nl_policy[DRBD_NLA_DETACH_PARMS + 1] = {
+-	[DRBD_NLA_CFG_CONTEXT] = NLA_POLICY_NESTED(drbd_drbd_cfg_context_nl_policy),
+-	[DRBD_NLA_DETACH_PARMS] = NLA_POLICY_NESTED(drbd_detach_parms_nl_policy),
+-};
+-
+-/* DRBD_ADM_INVALIDATE - do */
+-static const struct nla_policy drbd_invalidate_nl_policy[DRBD_NLA_INVALIDATE_PARMS + 1] = {
+-	[DRBD_NLA_CFG_CONTEXT] = NLA_POLICY_NESTED(drbd_drbd_cfg_context_nl_policy),
+-	[DRBD_NLA_INVALIDATE_PARMS] = NLA_POLICY_NESTED(drbd_invalidate_parms_nl_policy),
+-};
+-
+-/* DRBD_ADM_INVALIDATE_PEER - do */
+-static const struct nla_policy drbd_invalidate_peer_nl_policy[DRBD_NLA_INVAL_PEER_PARAMS + 1] = {
+-	[DRBD_NLA_CFG_CONTEXT] = NLA_POLICY_NESTED(drbd_drbd_cfg_context_nl_policy),
+-	[DRBD_NLA_INVAL_PEER_PARAMS] = NLA_POLICY_NESTED(drbd_invalidate_peer_parms_nl_policy),
+-};
+-
+-/* DRBD_ADM_PAUSE_SYNC - do */
+-static const struct nla_policy drbd_pause_sync_nl_policy[DRBD_NLA_CFG_CONTEXT + 1] = {
+-	[DRBD_NLA_CFG_CONTEXT] = NLA_POLICY_NESTED(drbd_drbd_cfg_context_nl_policy),
+-};
+-
+-/* DRBD_ADM_RESUME_SYNC - do */
+-static const struct nla_policy drbd_resume_sync_nl_policy[DRBD_NLA_CFG_CONTEXT + 1] = {
+-	[DRBD_NLA_CFG_CONTEXT] = NLA_POLICY_NESTED(drbd_drbd_cfg_context_nl_policy),
+-};
+-
+-/* DRBD_ADM_SUSPEND_IO - do */
+-static const struct nla_policy drbd_suspend_io_nl_policy[DRBD_NLA_SUSPEND_IO_PARAMS + 1] = {
+-	[DRBD_NLA_CFG_CONTEXT] = NLA_POLICY_NESTED(drbd_drbd_cfg_context_nl_policy),
+-	[DRBD_NLA_SUSPEND_IO_PARAMS] = NLA_POLICY_NESTED(drbd_suspend_io_parms_nl_policy),
+-};
+-
+-/* DRBD_ADM_RESUME_IO - do */
+-static const struct nla_policy drbd_resume_io_nl_policy[DRBD_NLA_CFG_CONTEXT + 1] = {
+-	[DRBD_NLA_CFG_CONTEXT] = NLA_POLICY_NESTED(drbd_drbd_cfg_context_nl_policy),
+-};
+-
+-/* DRBD_ADM_OUTDATE - do */
+-static const struct nla_policy drbd_outdate_nl_policy[DRBD_NLA_CFG_CONTEXT + 1] = {
+-	[DRBD_NLA_CFG_CONTEXT] = NLA_POLICY_NESTED(drbd_drbd_cfg_context_nl_policy),
+-};
+-
+-/* DRBD_ADM_GET_TIMEOUT_TYPE - do */
+-static const struct nla_policy drbd_get_timeout_type_nl_policy[DRBD_NLA_CFG_CONTEXT + 1] = {
+-	[DRBD_NLA_CFG_CONTEXT] = NLA_POLICY_NESTED(drbd_drbd_cfg_context_nl_policy),
+-};
+-
+-/* DRBD_ADM_DOWN - do */
+-static const struct nla_policy drbd_down_nl_policy[DRBD_NLA_CFG_CONTEXT + 1] = {
+-	[DRBD_NLA_CFG_CONTEXT] = NLA_POLICY_NESTED(drbd_drbd_cfg_context_nl_policy),
+-};
+-
+-/* DRBD_ADM_DISK_OPTS - do */
+-static const struct nla_policy drbd_disk_opts_nl_policy[DRBD_NLA_DISK_CONF + 1] = {
+-	[DRBD_NLA_CFG_CONTEXT] = NLA_POLICY_NESTED(drbd_drbd_cfg_context_nl_policy),
+-	[DRBD_NLA_DISK_CONF] = NLA_POLICY_NESTED(drbd_disk_conf_nl_policy),
+-};
+-
+-/* DRBD_ADM_NET_OPTS - do */
+-static const struct nla_policy drbd_net_opts_nl_policy[DRBD_NLA_NET_CONF + 1] = {
+-	[DRBD_NLA_CFG_CONTEXT] = NLA_POLICY_NESTED(drbd_drbd_cfg_context_nl_policy),
+-	[DRBD_NLA_NET_CONF] = NLA_POLICY_NESTED(drbd_net_conf_nl_policy),
+-};
+-
+-/* DRBD_ADM_FORGET_PEER - do */
+-static const struct nla_policy drbd_forget_peer_nl_policy[DRBD_NLA_FORGET_PEER_PARMS + 1] = {
+-	[DRBD_NLA_CFG_CONTEXT] = NLA_POLICY_NESTED(drbd_drbd_cfg_context_nl_policy),
+-	[DRBD_NLA_FORGET_PEER_PARMS] = NLA_POLICY_NESTED(drbd_forget_peer_parms_nl_policy),
+-};
+-
+-/* DRBD_ADM_PEER_DEVICE_OPTS - do */
+-static const struct nla_policy drbd_peer_device_opts_nl_policy[DRBD_NLA_PEER_DEVICE_OPTS + 1] = {
+-	[DRBD_NLA_CFG_CONTEXT] = NLA_POLICY_NESTED(drbd_drbd_cfg_context_nl_policy),
+-	[DRBD_NLA_PEER_DEVICE_OPTS] = NLA_POLICY_NESTED(drbd_peer_device_conf_nl_policy),
+-};
+-
+-/* DRBD_ADM_NEW_PEER - do */
+-static const struct nla_policy drbd_new_peer_nl_policy[DRBD_NLA_NET_CONF + 1] = {
+-	[DRBD_NLA_CFG_CONTEXT] = NLA_POLICY_NESTED(drbd_drbd_cfg_context_nl_policy),
+-	[DRBD_NLA_NET_CONF] = NLA_POLICY_NESTED(drbd_net_conf_nl_policy),
+-};
+-
+-/* DRBD_ADM_NEW_PATH - do */
+-static const struct nla_policy drbd_new_path_nl_policy[DRBD_NLA_PATH_PARMS + 1] = {
+-	[DRBD_NLA_CFG_CONTEXT] = NLA_POLICY_NESTED(drbd_drbd_cfg_context_nl_policy),
+-	[DRBD_NLA_PATH_PARMS] = NLA_POLICY_NESTED(drbd_path_parms_nl_policy),
+-};
+-
+-/* DRBD_ADM_DEL_PEER - do */
+-static const struct nla_policy drbd_del_peer_nl_policy[DRBD_NLA_DISCONNECT_PARMS + 1] = {
+-	[DRBD_NLA_CFG_CONTEXT] = NLA_POLICY_NESTED(drbd_drbd_cfg_context_nl_policy),
+-	[DRBD_NLA_DISCONNECT_PARMS] = NLA_POLICY_NESTED(drbd_disconnect_parms_nl_policy),
+-};
+-
+-/* DRBD_ADM_DEL_PATH - do */
+-static const struct nla_policy drbd_del_path_nl_policy[DRBD_NLA_PATH_PARMS + 1] = {
+-	[DRBD_NLA_CFG_CONTEXT] = NLA_POLICY_NESTED(drbd_drbd_cfg_context_nl_policy),
+-	[DRBD_NLA_PATH_PARMS] = NLA_POLICY_NESTED(drbd_path_parms_nl_policy),
+-};
+-
+-/* DRBD_ADM_RENAME_RESOURCE - do */
+-static const struct nla_policy drbd_rename_resource_nl_policy[DRBD_NLA_RENAME_RESOURCE_PARMS + 1] = {
+-	[DRBD_NLA_CFG_CONTEXT] = NLA_POLICY_NESTED(drbd_drbd_cfg_context_nl_policy),
+-	[DRBD_NLA_RENAME_RESOURCE_PARMS] = NLA_POLICY_NESTED(drbd_rename_resource_parms_nl_policy),
+-};
+-
+-/* DRBD_ADM_CBT_FLUSH - do */
+-static const struct nla_policy drbd_cbt_flush_nl_policy[DRBD_NLA_CFG_CONTEXT + 1] = {
+-	[DRBD_NLA_CFG_CONTEXT] = NLA_POLICY_NESTED(drbd_drbd_cfg_context_nl_policy),
+-};
+-
+-/* DRBD_ADM_CBT_START - do */
+-static const struct nla_policy drbd_cbt_start_nl_policy[DRBD_NLA_CBT_START_PARMS + 1] = {
+-	[DRBD_NLA_CFG_CONTEXT] = NLA_POLICY_NESTED(drbd_drbd_cfg_context_nl_policy),
+-	[DRBD_NLA_CBT_START_PARMS] = NLA_POLICY_NESTED(drbd_cbt_start_parms_nl_policy),
+-};
+-
+-/* DRBD_ADM_CBT_STOP - do */
+-static const struct nla_policy drbd_cbt_stop_nl_policy[DRBD_NLA_CFG_CONTEXT + 1] = {
+-	[DRBD_NLA_CFG_CONTEXT] = NLA_POLICY_NESTED(drbd_drbd_cfg_context_nl_policy),
+-};
+-
+-/* DRBD_ADM_CBT_STATUS - do */
+-static const struct nla_policy drbd_cbt_status_nl_policy[DRBD_NLA_CFG_CONTEXT + 1] = {
+-	[DRBD_NLA_CFG_CONTEXT] = NLA_POLICY_NESTED(drbd_drbd_cfg_context_nl_policy),
+-};
+-
+ /* Ops table for drbd */
+ const struct genl_ops drbd_nl_ops[42] = {
+ 	{
+ 		.cmd		= DRBD_ADM_NEW_MINOR,
+ 		.doit		= drbd_nl_new_minor_doit,
+-		.policy		= drbd_new_minor_nl_policy,
+-		.maxattr	= DRBD_NLA_DEVICE_CONF,
+ 		.flags		= GENL_ADMIN_PERM,
+ 	},
+ 	{
+ 		.cmd		= DRBD_ADM_DEL_MINOR,
+ 		.doit		= drbd_nl_del_minor_doit,
+-		.policy		= drbd_del_minor_nl_policy,
+-		.maxattr	= DRBD_NLA_CFG_CONTEXT,
+ 		.flags		= GENL_ADMIN_PERM,
+ 	},
+ 	{
+ 		.cmd		= DRBD_ADM_NEW_RESOURCE,
+ 		.doit		= drbd_nl_new_resource_doit,
+-		.policy		= drbd_new_resource_nl_policy,
+-		.maxattr	= DRBD_NLA_RESOURCE_OPTS,
+ 		.flags		= GENL_ADMIN_PERM,
+ 	},
+ 	{
+ 		.cmd		= DRBD_ADM_DEL_RESOURCE,
+ 		.doit		= drbd_nl_del_resource_doit,
+-		.policy		= drbd_del_resource_nl_policy,
+-		.maxattr	= DRBD_NLA_CFG_CONTEXT,
+ 		.flags		= GENL_ADMIN_PERM,
+ 	},
+ 	{
+ 		.cmd		= DRBD_ADM_RESOURCE_OPTS,
+ 		.doit		= drbd_nl_resource_opts_doit,
+-		.policy		= drbd_resource_opts_nl_policy,
+-		.maxattr	= DRBD_NLA_RESOURCE_OPTS,
+ 		.flags		= GENL_ADMIN_PERM,
+ 	},
+ 	{
+ 		.cmd		= DRBD_ADM_CONNECT,
+ 		.doit		= drbd_nl_connect_doit,
+-		.policy		= drbd_connect_nl_policy,
+-		.maxattr	= DRBD_NLA_CONNECT_PARMS,
+ 		.flags		= GENL_ADMIN_PERM,
+ 	},
+ 	{
+ 		.cmd		= DRBD_ADM_DISCONNECT,
+ 		.doit		= drbd_nl_disconnect_doit,
+-		.policy		= drbd_disconnect_nl_policy,
+-		.maxattr	= DRBD_NLA_DISCONNECT_PARMS,
+ 		.flags		= GENL_ADMIN_PERM,
+ 	},
+ 	{
+ 		.cmd		= DRBD_ADM_ATTACH,
+ 		.doit		= drbd_nl_attach_doit,
+-		.policy		= drbd_attach_nl_policy,
+-		.maxattr	= DRBD_NLA_ATTACH_PARMS,
+ 		.flags		= GENL_ADMIN_PERM,
+ 	},
+ 	{
+ 		.cmd		= DRBD_ADM_RESIZE,
+ 		.doit		= drbd_nl_resize_doit,
+-		.policy		= drbd_resize_nl_policy,
+-		.maxattr	= DRBD_NLA_RESIZE_PARMS,
+ 		.flags		= GENL_ADMIN_PERM,
+ 	},
+ 	{
+ 		.cmd		= DRBD_ADM_PRIMARY,
+ 		.doit		= drbd_nl_primary_doit,
+-		.policy		= drbd_primary_nl_policy,
+-		.maxattr	= DRBD_NLA_SET_ROLE_PARMS,
+ 		.flags		= GENL_ADMIN_PERM,
+ 	},
+ 	{
+ 		.cmd		= DRBD_ADM_SECONDARY,
+ 		.doit		= drbd_nl_secondary_doit,
+-		.policy		= drbd_secondary_nl_policy,
+-		.maxattr	= DRBD_NLA_SET_ROLE_PARMS,
+ 		.flags		= GENL_ADMIN_PERM,
+ 	},
+ 	{
+ 		.cmd		= DRBD_ADM_NEW_C_UUID,
+ 		.doit		= drbd_nl_new_c_uuid_doit,
+-		.policy		= drbd_new_c_uuid_nl_policy,
+-		.maxattr	= DRBD_NLA_NEW_C_UUID_PARMS,
+ 		.flags		= GENL_ADMIN_PERM,
+ 	},
+ 	{
+ 		.cmd		= DRBD_ADM_START_OV,
+ 		.doit		= drbd_nl_start_ov_doit,
+-		.policy		= drbd_start_ov_nl_policy,
+-		.maxattr	= DRBD_NLA_START_OV_PARMS,
+ 		.flags		= GENL_ADMIN_PERM,
+ 	},
+ 	{
+ 		.cmd		= DRBD_ADM_DETACH,
+ 		.doit		= drbd_nl_detach_doit,
+-		.policy		= drbd_detach_nl_policy,
+-		.maxattr	= DRBD_NLA_DETACH_PARMS,
+ 		.flags		= GENL_ADMIN_PERM,
+ 	},
+ 	{
+ 		.cmd		= DRBD_ADM_INVALIDATE,
+ 		.doit		= drbd_nl_invalidate_doit,
+-		.policy		= drbd_invalidate_nl_policy,
+-		.maxattr	= DRBD_NLA_INVALIDATE_PARMS,
+ 		.flags		= GENL_ADMIN_PERM,
+ 	},
+ 	{
+ 		.cmd		= DRBD_ADM_INVALIDATE_PEER,
+ 		.doit		= drbd_nl_invalidate_peer_doit,
+-		.policy		= drbd_invalidate_peer_nl_policy,
+-		.maxattr	= DRBD_NLA_INVAL_PEER_PARAMS,
+ 		.flags		= GENL_ADMIN_PERM,
+ 	},
+ 	{
+ 		.cmd		= DRBD_ADM_PAUSE_SYNC,
+ 		.doit		= drbd_nl_pause_sync_doit,
+-		.policy		= drbd_pause_sync_nl_policy,
+-		.maxattr	= DRBD_NLA_CFG_CONTEXT,
+ 		.flags		= GENL_ADMIN_PERM,
+ 	},
+ 	{
+ 		.cmd		= DRBD_ADM_RESUME_SYNC,
+ 		.doit		= drbd_nl_resume_sync_doit,
+-		.policy		= drbd_resume_sync_nl_policy,
+-		.maxattr	= DRBD_NLA_CFG_CONTEXT,
+ 		.flags		= GENL_ADMIN_PERM,
+ 	},
+ 	{
+ 		.cmd		= DRBD_ADM_SUSPEND_IO,
+ 		.doit		= drbd_nl_suspend_io_doit,
+-		.policy		= drbd_suspend_io_nl_policy,
+-		.maxattr	= DRBD_NLA_SUSPEND_IO_PARAMS,
+ 		.flags		= GENL_ADMIN_PERM,
+ 	},
+ 	{
+ 		.cmd		= DRBD_ADM_RESUME_IO,
+ 		.doit		= drbd_nl_resume_io_doit,
+-		.policy		= drbd_resume_io_nl_policy,
+-		.maxattr	= DRBD_NLA_CFG_CONTEXT,
+ 		.flags		= GENL_ADMIN_PERM,
+ 	},
+ 	{
+ 		.cmd		= DRBD_ADM_OUTDATE,
+ 		.doit		= drbd_nl_outdate_doit,
+-		.policy		= drbd_outdate_nl_policy,
+-		.maxattr	= DRBD_NLA_CFG_CONTEXT,
+ 		.flags		= GENL_ADMIN_PERM,
+ 	},
+ 	{
+ 		.cmd		= DRBD_ADM_GET_TIMEOUT_TYPE,
+ 		.doit		= drbd_nl_get_timeout_type_doit,
+-		.policy		= drbd_get_timeout_type_nl_policy,
+-		.maxattr	= DRBD_NLA_CFG_CONTEXT,
+ 		.flags		= GENL_ADMIN_PERM,
+ 	},
+ 	{
+ 		.cmd		= DRBD_ADM_DOWN,
+ 		.doit		= drbd_nl_down_doit,
+-		.policy		= drbd_down_nl_policy,
+-		.maxattr	= DRBD_NLA_CFG_CONTEXT,
+ 		.flags		= GENL_ADMIN_PERM,
+ 	},
+ 	{
+ 		.cmd		= DRBD_ADM_DISK_OPTS,
+ 		.doit		= drbd_nl_disk_opts_doit,
+-		.policy		= drbd_disk_opts_nl_policy,
+-		.maxattr	= DRBD_NLA_DISK_CONF,
+ 		.flags		= GENL_ADMIN_PERM,
+ 	},
+ 	{
+ 		.cmd		= DRBD_ADM_NET_OPTS,
+ 		.doit		= drbd_nl_net_opts_doit,
+-		.policy		= drbd_net_opts_nl_policy,
+-		.maxattr	= DRBD_NLA_NET_CONF,
+ 		.flags		= GENL_ADMIN_PERM,
+ 	},
+ 	{
+@@ -609,50 +364,36 @@ const struct genl_ops drbd_nl_ops[42] =
+ 	{
+ 		.cmd		= DRBD_ADM_FORGET_PEER,
+ 		.doit		= drbd_nl_forget_peer_doit,
+-		.policy		= drbd_forget_peer_nl_policy,
+-		.maxattr	= DRBD_NLA_FORGET_PEER_PARMS,
+ 		.flags		= GENL_ADMIN_PERM,
+ 	},
+ 	{
+ 		.cmd		= DRBD_ADM_PEER_DEVICE_OPTS,
+ 		.doit		= drbd_nl_peer_device_opts_doit,
+-		.policy		= drbd_peer_device_opts_nl_policy,
+-		.maxattr	= DRBD_NLA_PEER_DEVICE_OPTS,
+ 		.flags		= GENL_ADMIN_PERM,
+ 	},
+ 	{
+ 		.cmd		= DRBD_ADM_NEW_PEER,
+ 		.doit		= drbd_nl_new_peer_doit,
+-		.policy		= drbd_new_peer_nl_policy,
+-		.maxattr	= DRBD_NLA_NET_CONF,
+ 		.flags		= GENL_ADMIN_PERM,
+ 	},
+ 	{
+ 		.cmd		= DRBD_ADM_NEW_PATH,
+ 		.doit		= drbd_nl_new_path_doit,
+-		.policy		= drbd_new_path_nl_policy,
+-		.maxattr	= DRBD_NLA_PATH_PARMS,
+ 		.flags		= GENL_ADMIN_PERM,
+ 	},
+ 	{
+ 		.cmd		= DRBD_ADM_DEL_PEER,
+ 		.doit		= drbd_nl_del_peer_doit,
+-		.policy		= drbd_del_peer_nl_policy,
+-		.maxattr	= DRBD_NLA_DISCONNECT_PARMS,
+ 		.flags		= GENL_ADMIN_PERM,
+ 	},
+ 	{
+ 		.cmd		= DRBD_ADM_DEL_PATH,
+ 		.doit		= drbd_nl_del_path_doit,
+-		.policy		= drbd_del_path_nl_policy,
+-		.maxattr	= DRBD_NLA_PATH_PARMS,
+ 		.flags		= GENL_ADMIN_PERM,
+ 	},
+ 	{
+ 		.cmd		= DRBD_ADM_RENAME_RESOURCE,
+ 		.doit		= drbd_nl_rename_resource_doit,
+-		.policy		= drbd_rename_resource_nl_policy,
+-		.maxattr	= DRBD_NLA_RENAME_RESOURCE_PARMS,
+ 		.flags		= GENL_ADMIN_PERM,
+ 	},
+ 	{
+@@ -663,29 +404,21 @@ const struct genl_ops drbd_nl_ops[42] =
+ 	{
+ 		.cmd		= DRBD_ADM_CBT_FLUSH,
+ 		.doit		= drbd_nl_cbt_flush_doit,
+-		.policy		= drbd_cbt_flush_nl_policy,
+-		.maxattr	= DRBD_NLA_CFG_CONTEXT,
+ 		.flags		= GENL_ADMIN_PERM,
+ 	},
+ 	{
+ 		.cmd		= DRBD_ADM_CBT_START,
+ 		.doit		= drbd_nl_cbt_start_doit,
+-		.policy		= drbd_cbt_start_nl_policy,
+-		.maxattr	= DRBD_NLA_CBT_START_PARMS,
+ 		.flags		= GENL_ADMIN_PERM,
+ 	},
+ 	{
+ 		.cmd		= DRBD_ADM_CBT_STOP,
+ 		.doit		= drbd_nl_cbt_stop_doit,
+-		.policy		= drbd_cbt_stop_nl_policy,
+-		.maxattr	= DRBD_NLA_CFG_CONTEXT,
+ 		.flags		= GENL_ADMIN_PERM,
+ 	},
+ 	{
+ 		.cmd		= DRBD_ADM_CBT_STATUS,
+ 		.doit		= drbd_nl_cbt_status_doit,
+-		.policy		= drbd_cbt_status_nl_policy,
+-		.maxattr	= DRBD_NLA_CFG_CONTEXT,
+ 	},
+ };
+ 
+@@ -720,7 +453,8 @@ static int __drbd_cfg_context_from_attrs
+ 
+ 	nla = ntb[DRBD_A_DRBD_CFG_CONTEXT_CTX_RESOURCE_NAME];
+ 	if (nla && s)
+-		s->ctx_resource_name_len = nla_strscpy(s->ctx_resource_name, nla, 128);
++		s->ctx_resource_name_len = nla_strlcpy(s->ctx_resource_name,
++						       nla, 128);
+ 
+ 	nla = ntb[DRBD_A_DRBD_CFG_CONTEXT_CTX_MY_ADDR];
+ 	if (nla && s)
+@@ -732,7 +466,8 @@ static int __drbd_cfg_context_from_attrs
+ 
+ 	nla = ntb[DRBD_A_DRBD_CFG_CONTEXT_CTX_CONN_NAME];
+ 	if (nla && s)
+-		s->ctx_conn_name_len = nla_strscpy(s->ctx_conn_name, nla, SHARED_SECRET_MAX);
++		s->ctx_conn_name_len = nla_strlcpy(s->ctx_conn_name, nla,
++						   SHARED_SECRET_MAX);
+ 
+ 	nla = ntb[DRBD_A_DRBD_CFG_CONTEXT_CTX_PEER_NODE_ID];
+ 	if (nla && s)
+@@ -783,7 +518,8 @@ static int __disk_conf_from_attrs(struct
+ 	nla = ntb[DRBD_A_DISK_CONF_BACKING_DEV];
+ 	if (nla) {
+ 		if (s)
+-			s->backing_dev_len = nla_strscpy(s->backing_dev, nla, 128);
++			s->backing_dev_len = nla_strlcpy(s->backing_dev, nla,
++							 128);
+ 	} else {
+ 		pr_debug("<< missing required attr: backing_dev\n");
+ 		err = -ENOMSG;
+@@ -792,7 +528,7 @@ static int __disk_conf_from_attrs(struct
+ 	nla = ntb[DRBD_A_DISK_CONF_META_DEV];
+ 	if (nla) {
+ 		if (s)
+-			s->meta_dev_len = nla_strscpy(s->meta_dev, nla, 128);
++			s->meta_dev_len = nla_strlcpy(s->meta_dev, nla, 128);
+ 	} else {
+ 		pr_debug("<< missing required attr: meta_dev\n");
+ 		err = -ENOMSG;
+@@ -915,7 +651,8 @@ static int __res_opts_from_attrs(struct
+ 
+ 	nla = ntb[DRBD_A_RES_OPTS_CPU_MASK];
+ 	if (nla && s)
+-		s->cpu_mask_len = nla_strscpy(s->cpu_mask, nla, DRBD_CPU_MASK_SIZE);
++		s->cpu_mask_len = nla_strlcpy(s->cpu_mask, nla,
++					      DRBD_CPU_MASK_SIZE);
+ 
+ 	nla = ntb[DRBD_A_RES_OPTS_ON_NO_DATA];
+ 	if (nla && s)
+@@ -1026,23 +763,28 @@ static int __net_conf_from_attrs(struct
+ 
+ 	nla = ntb[DRBD_A_NET_CONF_SHARED_SECRET];
+ 	if (nla && s)
+-		s->shared_secret_len = nla_strscpy(s->shared_secret, nla, SHARED_SECRET_MAX);
++		s->shared_secret_len = nla_strlcpy(s->shared_secret, nla,
++						   SHARED_SECRET_MAX);
+ 
+ 	nla = ntb[DRBD_A_NET_CONF_CRAM_HMAC_ALG];
+ 	if (nla && s)
+-		s->cram_hmac_alg_len = nla_strscpy(s->cram_hmac_alg, nla, SHARED_SECRET_MAX);
++		s->cram_hmac_alg_len = nla_strlcpy(s->cram_hmac_alg, nla,
++						   SHARED_SECRET_MAX);
+ 
+ 	nla = ntb[DRBD_A_NET_CONF_INTEGRITY_ALG];
+ 	if (nla && s)
+-		s->integrity_alg_len = nla_strscpy(s->integrity_alg, nla, SHARED_SECRET_MAX);
++		s->integrity_alg_len = nla_strlcpy(s->integrity_alg, nla,
++						   SHARED_SECRET_MAX);
+ 
+ 	nla = ntb[DRBD_A_NET_CONF_VERIFY_ALG];
+ 	if (nla && s)
+-		s->verify_alg_len = nla_strscpy(s->verify_alg, nla, SHARED_SECRET_MAX);
++		s->verify_alg_len = nla_strlcpy(s->verify_alg, nla,
++						SHARED_SECRET_MAX);
+ 
+ 	nla = ntb[DRBD_A_NET_CONF_CSUMS_ALG];
+ 	if (nla && s)
+-		s->csums_alg_len = nla_strscpy(s->csums_alg, nla, SHARED_SECRET_MAX);
++		s->csums_alg_len = nla_strlcpy(s->csums_alg, nla,
++					       SHARED_SECRET_MAX);
+ 
+ 	nla = ntb[DRBD_A_NET_CONF_WIRE_PROTOCOL];
+ 	if (nla && s)
+@@ -1130,7 +872,7 @@ static int __net_conf_from_attrs(struct
+ 
+ 	nla = ntb[DRBD_A_NET_CONF_NAME];
+ 	if (nla && s)
+-		s->name_len = nla_strscpy(s->name, nla, SHARED_SECRET_MAX);
++		s->name_len = nla_strlcpy(s->name, nla, SHARED_SECRET_MAX);
+ 
+ 	nla = ntb[DRBD_A_NET_CONF_CSUMS_AFTER_CRASH_ONLY];
+ 	if (nla && s)
+@@ -1142,7 +884,8 @@ static int __net_conf_from_attrs(struct
+ 
+ 	nla = ntb[DRBD_A_NET_CONF_TRANSPORT_NAME];
+ 	if (nla && s)
+-		s->transport_name_len = nla_strscpy(s->transport_name, nla, SHARED_SECRET_MAX);
++		s->transport_name_len = nla_strlcpy(s->transport_name, nla,
++						    SHARED_SECRET_MAX);
+ 
+ 	nla = ntb[DRBD_A_NET_CONF_MAX_BUFFERS];
+ 	if (nla && s)
+@@ -1860,7 +1603,8 @@ static int __rename_resource_parms_from_
+ 
+ 	nla = ntb[DRBD_A_RENAME_RESOURCE_PARMS_NEW_RESOURCE_NAME];
+ 	if (nla && s)
+-		s->new_resource_name_len = nla_strscpy(s->new_resource_name, nla, 128);
++		s->new_resource_name_len = nla_strlcpy(s->new_resource_name,
++						       nla, 128);
+ 
+ out:
+ 	if (ret_nested_attribute_table && (!err || err == -ENOMSG))
+--- drbd-headers/uapi/linux/drbd.h
++++ /tmp/cocci-output-868632-fc0421-drbd.h
+@@ -6,8 +6,10 @@
+ #ifndef DRBD_H
+ #define DRBD_H
+ 
++#include "drbd_wrappers.h"
+ #include <linux/types.h>
+ #include <asm/byteorder.h>
++#define MSG_SPLICE_PAGES 0x8000000
+ 
+ enum drbd_io_error_p {
+ 	EP_PASS_ON, /* FIXME should the better be named "Ignore"? */
+--- drbd-kernel-compat/handshake/tlshd.c
++++ /tmp/cocci-output-868632-438796-tlshd.c
+@@ -8,6 +8,7 @@
+  * Copyright (c) 2021-2023, Oracle and/or its affiliates.
+  */
+ 
++#include "drbd_wrappers.h"
+ #include <linux/types.h>
+ #include <linux/socket.h>
+ #include <linux/kernel.h>
+@@ -18,9 +19,11 @@
+ #include <net/sock.h>
+ #include <net/handshake.h>
+ #include <net/genetlink.h>
++extern const struct nla_policy drbd_tla_nl_policy[];
+ 
+ #include <uapi/linux/keyctl.h>
+ #include <uapi/linux/handshake.h>
++#define MSG_SPLICE_PAGES 0x8000000
+ #include "handshake.h"
+ 
+ struct tls_handshake_req {
+--- drbd-kernel-compat/handshake/request.c
++++ /tmp/cocci-output-868632-f77626-request.c
+@@ -7,6 +7,7 @@
+  * Copyright (c) 2023, Oracle and/or its affiliates.
+  */
+ 
++#include "drbd_wrappers.h"
+ #include <linux/types.h>
+ #include <linux/socket.h>
+ #include <linux/kernel.h>
+@@ -19,9 +20,11 @@
+ 
+ #include <net/sock.h>
+ #include <net/genetlink.h>
++extern const struct nla_policy drbd_tla_nl_policy[];
+ #include <net/netns/generic.h>
+ 
+ #include <uapi/linux/handshake.h>
++#define MSG_SPLICE_PAGES 0x8000000
+ #include "handshake.h"
+ 
+ /*
+--- drbd-kernel-compat/handshake/netlink.c
++++ /tmp/cocci-output-868632-79be6c-netlink.c
+@@ -7,6 +7,7 @@
+  * Copyright (c) 2023, Oracle and/or its affiliates.
+  */
+ 
++#include "drbd_wrappers.h"
+ #include <linux/types.h>
+ #include <linux/socket.h>
+ #include <linux/kernel.h>
+@@ -19,9 +20,11 @@
+ 
+ #include <net/sock.h>
+ #include <net/genetlink.h>
++extern const struct nla_policy drbd_tla_nl_policy[];
+ #include <net/netns/generic.h>
+ 
+ #include <uapi/linux/handshake.h>
++#define MSG_SPLICE_PAGES 0x8000000
+ #include "handshake.h"
+ #include "genl.h"
+ 
+--- drbd-kernel-compat/handshake/genl.c
++++ /tmp/cocci-output-868632-1857fb-genl.c
+@@ -3,20 +3,15 @@
+ /*	Documentation/netlink/specs/handshake.yaml */
+ /* YNL-GEN kernel source */
+ 
++#include "drbd_wrappers.h"
+ #include <net/netlink.h>
+ #include <net/genetlink.h>
++extern const struct nla_policy drbd_tla_nl_policy[];
+ 
+ #include "genl.h"
+ 
+ #include <uapi/linux/handshake.h>
+-
+-
+-/* HANDSHAKE_CMD_ACCEPT - do */
+-static const struct nla_policy handshake_accept_nl_policy[HANDSHAKE_A_DONE_REMOTE_AUTH + 1] = {
+-	[HANDSHAKE_A_DONE_STATUS] = { .type = NLA_UNSPEC, },
+-	[HANDSHAKE_A_ACCEPT_HANDLER_CLASS] = { .type = NLA_U32, },
+-	[HANDSHAKE_A_DONE_REMOTE_AUTH] = { .type = NLA_UNSPEC, },
+-};
++#define MSG_SPLICE_PAGES 0x8000000
+ 
+ /* HANDSHAKE_CMD_DONE - do */
+ static const struct nla_policy handshake_done_nl_policy[HANDSHAKE_A_DONE_REMOTE_AUTH + 1] = {
+@@ -30,13 +25,11 @@ static const struct genl_ops handshake_n
+ 	{
+ 		.cmd		= HANDSHAKE_CMD_ACCEPT,
+ 		.doit		= handshake_nl_accept_doit,
+-		.policy		= handshake_accept_nl_policy,
+ 		.flags		= GENL_ADMIN_PERM | GENL_CMD_CAP_DO,
+ 	},
+ 	{
+ 		.cmd		= HANDSHAKE_CMD_DONE,
+ 		.doit		= handshake_nl_done_doit,
+-		.policy		= handshake_done_nl_policy,
+ 		.flags		= GENL_ADMIN_PERM | GENL_CMD_CAP_DO,
+ 	},
+ };
+@@ -55,6 +48,7 @@ struct genl_family handshake_nl_family _
+ 	.ops		= handshake_nl_ops,
+ 	.n_ops		= ARRAY_SIZE(handshake_nl_ops),
+ 	.mcgrps		= handshake_nl_mcgrps,
++	.policy = handshake_done_nl_policy,
+ 	.maxattr	= HANDSHAKE_A_DONE_REMOTE_AUTH,
+ 	.n_mcgrps	= ARRAY_SIZE(handshake_nl_mcgrps),
+ };
+--- kref_debug.c
++++ /tmp/cocci-output-868632-f048b0-kref_debug.c
+@@ -1,9 +1,11 @@
+ // SPDX-License-Identifier: GPL-2.0-only
+ #define pr_fmt(fmt)	KBUILD_MODNAME ": " fmt
+ 
++#include "drbd_wrappers.h"
+ #include <linux/spinlock.h>
+ #include <linux/seq_file.h>
+ #include <linux/kref.h>
++#define MSG_SPLICE_PAGES 0x8000000
+ #include "kref_debug.h"
+ 
+ static struct list_head kref_debug_objects;
+--- drbd_transport_tcp.c
++++ /tmp/cocci-output-868632-779629-drbd_transport_tcp.c
+@@ -3,6 +3,7 @@
+  * Copyright (C) 2014, LINBIT HA-Solutions GmbH.
+  */
+ 
++#include "drbd_wrappers.h"
+ #include <linux/module.h>
+ #include <linux/errno.h>
+ #include <linux/socket.h>
+@@ -21,7 +22,7 @@
+ #include <net/tcp.h>
+ #include <net/handshake.h>
+ #include <net/tls.h>
+-#include <net/tls_prot.h>
++#define MSG_SPLICE_PAGES 0x8000000
+ #include "drbd_protocol.h"
+ #include "drbd_transport.h"
+ 
+@@ -223,7 +224,7 @@ static void dtt_free(struct drbd_transpo
+ 			drbd_path_event(transport, drbd_path);
+ 	}
+ 
+-	timer_delete_sync(&tcp_transport->control_timer);
++	del_timer_sync(&tcp_transport->control_timer);
+ 
+ 	if (free_op == DESTROY_TRANSPORT) {
+ 		for (i = DATA_STREAM; i <= CONTROL_STREAM; i++) {
+@@ -275,6 +276,44 @@ static int _dtt_send(struct drbd_tcp_tra
+ 	return sent;
+ }
+ 
++#define TLS_RECORD_TYPE_ALERT 0x15
++#define TLS_RECORD_TYPE_DATA 0x17
++#define TLS_ALERT_LEVEL_FATAL 2
++#define TLS_GET_RECORD_TYPE 2
++
++/**
++  * tls_get_record_type - Look for TLS RECORD_TYPE information
++  * @sk: socket (for IP address information)
++  * @cmsg: incoming message to be parsed
++  *
++  * Returns zero or a TLS_RECORD_TYPE value.
++  */
++u8 tls_get_record_type(const struct sock *sk, const struct cmsghdr *cmsg) {
++	if (cmsg->cmsg_level != SOL_TLS)
++		return 0;
++	if (cmsg->cmsg_type != TLS_GET_RECORD_TYPE)
++		return 0;
++
++	return *((u8 *)CMSG_DATA(cmsg));
++}
++
++/**
++  * tls_alert_recv - Parse TLS Alert messages
++  * @sk: socket (for IP address information)
++  * @msg: incoming message to be parsed
++  * @level: OUT - TLS AlertLevel value
++  * @description: OUT - TLS AlertDescription value
++  *
++  */
++void tls_alert_recv(const struct sock *sk, const struct msghdr *msg, u8 *level, u8 *description)
++{
++	const struct kvec *iov = msg->msg_iter.kvec;
++	u8 *data = iov->iov_base;
++
++	*level = data[0];
++	*description = data[1];
++}
++
+ static int dtt_recv_short(struct socket *socket, void *buf, size_t size, int flags)
+ {
+ 	struct kvec iov = {
+@@ -300,7 +339,7 @@ static int dtt_recv_short(struct socket
+ 
+ 		switch (tls_get_record_type(socket->sk, &u.cmsg)) {
+ 		case 0:
+-			fallthrough;
++			;/* fallthrough */
+ 		case TLS_RECORD_TYPE_DATA:
+ 			break;
+ 		case TLS_RECORD_TYPE_ALERT:
+@@ -512,15 +551,15 @@ static int dtt_try_connect(struct dtt_pa
+ 	*  a free one dynamically.
+ 	*/
+ 	what = "bind before connect";
+-	err = socket->ops->bind(socket, (struct sockaddr_unsized *) &my_addr,
+-			path->path.my_addr_len);
++	err = socket->ops->bind(socket, (struct sockaddr *) &my_addr,
++				path->path.my_addr_len);
+ 	if (err < 0)
+ 		goto out;
+ 
+ 	/* connect may fail, peer not yet available.
+ 	 * stay C_CONNECTING, don't go Disconnecting! */
+ 	what = "connect";
+-	err = socket->ops->connect(socket, (struct sockaddr_unsized *) &peer_addr,
++	err = socket->ops->connect(socket, (struct sockaddr *) &peer_addr,
+ 				   path->path.peer_addr_len, 0);
+ 	if (err < 0) {
+ 		err = dtt_socket_err_to_eagain(err);
+@@ -797,7 +836,7 @@ static int dtt_accept_connection(struct
+ 	rcu_read_unlock();
+ 
+ 	timeo = connect_int * HZ;
+-	timeo += get_random_u32_below(2) ? timeo / 7 : -timeo / 7; /* 28.5% random jitter */
++	timeo += (prandom_u32() % 2) ? timeo / 7 : -timeo / 7; /* 28.5% random jitter */
+ 	if (nowait)
+ 		timeo = 0;
+ 
+@@ -863,7 +902,7 @@ retry:
+ 				container_of(drbd_path2->transport,
+ 					     struct drbd_tcp_transport, transport);
+ 
+-			socket_c = kmalloc_obj(*socket_c, GFP_ATOMIC);
++			socket_c = kmalloc(sizeof(*socket_c), GFP_ATOMIC);
+ 			if (!socket_c) {
+ 				tr_info(transport, /* path2->transport, */
+ 					"No mem, dropped an incoming connection\n");
+@@ -1069,7 +1108,7 @@ static void dtt_incoming_connection(stru
+ 
+ static void dtt_control_timer_fn(struct timer_list *t)
+ {
+-	struct drbd_tcp_transport *tcp_transport = timer_container_of(tcp_transport, t,
++	struct drbd_tcp_transport *tcp_transport = from_timer(tcp_transport, t,
+ 			control_timer);
+ 	struct drbd_transport *transport = &tcp_transport->transport;
+ 
+@@ -1124,7 +1163,8 @@ static int dtt_init_listener(struct drbd
+ 	addr_len = addr->sa_family == AF_INET6 ? sizeof(struct sockaddr_in6)
+ 		: sizeof(struct sockaddr_in);
+ 
+-	err = s_listen->ops->bind(s_listen, (struct sockaddr_unsized *)&my_addr, addr_len);
++	err = s_listen->ops->bind(s_listen, (struct sockaddr *)&my_addr,
++				  addr_len);
+ 	if (err < 0) {
+ 		what = "bind before listen";
+ 		goto out;
+@@ -1381,7 +1421,7 @@ retry:
+ 				tr_warn(transport, "Error receiving initial packet: %d\n", fp);
+ 				dtt_socket_free(&s);
+ randomize:
+-				if (get_random_u32_below(2))
++				if ((prandom_u32() % 2))
+ 					goto retry;
+ 			}
+ 		}
+@@ -1467,9 +1507,6 @@ randomize:
+ 	dsocket->sk->sk_allocation = GFP_ATOMIC;
+ 	csocket->sk->sk_allocation = GFP_ATOMIC;
+ 
+-	dsocket->sk->sk_use_task_frag = false;
+-	csocket->sk->sk_use_task_frag = false;
+-
+ 	sk_set_memalloc(dsocket->sk);
+ 	sk_set_memalloc(csocket->sk);
+ 
+@@ -1484,8 +1521,16 @@ randomize:
+ 
+ 	/* we don't want delays.
+ 	 * we use tcp_sock_set_cork where appropriate, though */
+-	tcp_sock_set_nodelay(dsocket->sk);
+-	tcp_sock_set_nodelay(csocket->sk);
++	{
++		int val = 1;
++		(void)kernel_setsockopt(dsocket, SOL_TCP, TCP_NODELAY,
++					(char *)&val, sizeof(val));
++	}
++	{
++		int val = 1;
++		(void)kernel_setsockopt(csocket, SOL_TCP, TCP_NODELAY,
++					(char *)&val, sizeof(val));
++	}
+ 
+ 	tcp_transport->stream[DATA_STREAM] = dsocket;
+ 	tcp_transport->stream[CONTROL_STREAM] = csocket;
+@@ -1493,14 +1538,26 @@ randomize:
+ 	dsocket->sk->sk_sndtimeo = timeout;
+ 	csocket->sk->sk_sndtimeo = timeout;
+ 
+-	sock_set_keepalive(dsocket->sk);
+-
+-	if (drbd_keepidle)
+-		tcp_sock_set_keepidle(dsocket->sk, drbd_keepidle);
+-	if (drbd_keepcnt)
+-		tcp_sock_set_keepcnt(dsocket->sk, drbd_keepcnt);
+-	if (drbd_keepintvl)
+-		tcp_sock_set_keepintvl(dsocket->sk, drbd_keepintvl);
++	{
++		int one = 1;
++		kernel_setsockopt(dsocket, SOL_SOCKET, SO_KEEPALIVE,
++				  (char *)&one, sizeof(one));
++	}
++
++	if (drbd_keepidle) {
++		kernel_setsockopt(dsocket, SOL_TCP, TCP_KEEPIDLE,
++				  (char *)&drbd_keepidle,
++				  sizeof(drbd_keepidle));
++	}
++	if (drbd_keepcnt) {
++		kernel_setsockopt(dsocket, SOL_TCP, TCP_KEEPCNT,
++				  (char *)&drbd_keepcnt, sizeof(drbd_keepcnt));
++	}
++	if (drbd_keepintvl) {
++		kernel_setsockopt(dsocket, SOL_TCP, TCP_KEEPINTVL,
++				  (char *)&drbd_keepintvl,
++				  sizeof(drbd_keepintvl));
++	}
+ 
+ 	write_lock_bh(&csocket->sk->sk_callback_lock);
+ 	tcp_transport->original_control_sk_state_change = csocket->sk->sk_state_change;
+@@ -1621,7 +1678,6 @@ static int dtt_send_page(struct drbd_tra
+ 	struct socket *socket = tcp_transport->stream[stream];
+ 	struct drbd_net_conf *nc;
+ 	struct msghdr msg;
+-	struct bio_vec bvec;
+ 	int len = size;
+ 	int err = -EIO;
+ 	bool tls;
+@@ -1651,17 +1707,15 @@ static int dtt_send_page(struct drbd_tra
+ 			struct page *p = page + (offset >> PAGE_SHIFT);
+ 			unsigned int poff = offset & ~PAGE_MASK;
+ 			unsigned int chunk = min_t(int, len, PAGE_SIZE - poff);
+-			void *addr = kmap_local_page(p);
++			void *addr = kmap(p);
+ 			struct kvec iov = { .iov_base = addr + poff, .iov_len = chunk };
+ 
+-			iov_iter_kvec(&msg.msg_iter, ITER_SOURCE, &iov, 1, chunk);
++			iov_iter_kvec(&msg.msg_iter, WRITE, &iov, 1, chunk);
+ 			sent = sock_sendmsg(socket, &msg);
+-			kunmap_local(addr);
++			kunmap(p);
+ 		} else {
+-			bvec_set_page(&bvec, page, len, offset);
+-			iov_iter_bvec(&msg.msg_iter, ITER_SOURCE, &bvec, 1, len);
+-
+-			sent = sock_sendmsg(socket, &msg);
++			sent = socket->ops->sendpage(socket, page, offset,
++						     len, msg.msg_flags);
+ 		}
+ 		if (sent <= 0) {
+ 			if (sent == -EAGAIN) {
+@@ -1700,9 +1754,21 @@ static int dtt_send_bio(struct drbd_tran
+ 	bio_for_each_segment(bvec, bio, iter) {
+ 		int err;
+ 
+-		err = dtt_send_page(transport, DATA_STREAM, bvec.bv_page,
+-				      bvec.bv_offset, bvec.bv_len,
+-				      msg_flags | (bio_iter_last(bvec, iter) ? 0 : MSG_MORE));
++		if (msg_flags & MSG_SPLICE_PAGES) {
++			err = dtt_send_page(transport, DATA_STREAM,
++					      bvec.bv_page,
++					      bvec.bv_offset, bvec.bv_len,
++					      (msg_flags | (bio_iter_last(bvec, iter) ? 0 : MSG_MORE)) & ~MSG_SPLICE_PAGES);
++		} else
++		{
++			err = _dtt_send(container_of(transport, struct drbd_tcp_transport, transport),
++					container_of(transport, struct drbd_tcp_transport, transport)->stream[DATA_STREAM],
++					page_address(bvec.bv_page) + bvec.bv_offset,
++					bvec.bv_len,
++					msg_flags | (bio_iter_last(bvec, iter) ? 0 : MSG_MORE));
++			if (err > 0)
++				err = 0;
++		}
+ 		if (err)
+ 			return err;
+ 	}
+@@ -1722,19 +1788,36 @@ static bool dtt_hint(struct drbd_transpo
+ 
+ 	switch (hint) {
+ 	case CORK:
+-		tcp_sock_set_cork(socket->sk, true);
++		{
++			int val = 1;
++			(void)kernel_setsockopt(socket, SOL_TCP, TCP_CORK,
++						(char *)&val, sizeof(val));
++		}
+ 		break;
+ 	case UNCORK:
+-		tcp_sock_set_cork(socket->sk, false);
++		{
++			int val = 0;
++			(void)kernel_setsockopt(socket, SOL_TCP, TCP_CORK,
++						(char *)&val, sizeof(val));
++		}
+ 		break;
+ 	case NODELAY:
+-		tcp_sock_set_nodelay(socket->sk);
++		{
++			int val = 1;
++			(void)kernel_setsockopt(socket, SOL_TCP, TCP_NODELAY,
++						(char *)&val, sizeof(val));
++		}
+ 		break;
+ 	case NOSPACE:
+-		sk_set_nospace(socket->sk);
++		if (socket->sk->sk_socket)
++			set_bit(SOCK_NOSPACE, &socket->sk->sk_socket->flags);
+ 		break;
+ 	case QUICKACK:
+-		tcp_sock_set_quickack(socket->sk, 2);
++		{
++			int val = 2;
++			(void)kernel_setsockopt(socket, SOL_TCP, TCP_QUICKACK,
++						(char *)&val, sizeof(val));
++		}
+ 		break;
+ 	default: /* not implemented, but should not trigger error handling */
+ 		return true;
+--- drbd_transport_rdma2.c
++++ /tmp/cocci-output-868632-ced845-drbd_transport_rdma2.c
+@@ -6,6 +6,7 @@
+ #undef pr_fmt
+ #define pr_fmt(fmt)	"drbd_rdma2: " fmt
+ 
++#include "drbd_wrappers.h"
+ #include <linux/module.h>
+ #include <linux/sched/signal.h>
+ #include <linux/bio.h>
+@@ -15,6 +16,7 @@
+ #include <linux/interrupt.h>
+ #include <linux/drbd.h>
+ #include <linux/drbd_nl_types.h>
++#define MSG_SPLICE_PAGES 0x8000000
+ #include "drbd_protocol.h"
+ #include "drbd_transport.h"
+ #include "linux/drbd_config.h" /* for REL_VERSION */
+@@ -778,7 +780,7 @@ static void dtr_arm_connect_timeout(stru
+ static void dtr_cancel_connect_timeout(struct dtr_cm *cm);
+ static void dtr_cma_connect_work_fn(struct work_struct *work);
+ static struct dtr_rx_desc *dtr_next_rx_desc(struct dtr_stream *rdma_stream);
+-static void dtr_control_tasklet_fn(struct tasklet_struct *t);
++static void dtr_control_tasklet_fn(unsigned long data);
+ static int dtr_init_listener(struct drbd_transport *transport, const struct sockaddr *addr,
+ 			     struct net *net, struct drbd_listener *drbd_listener);
+ static void dtr_destroy_listener(struct drbd_listener *generic_listener);
+@@ -869,7 +871,8 @@ static int dtr_init(struct drbd_transpor
+ 	for (i = DATA_STREAM; i <= CONTROL_STREAM ; i++)
+ 		dtr_init_stream(&rdma_transport->stream[i], transport);
+ 
+-	tasklet_setup(&rdma_transport->control_tasklet, dtr_control_tasklet_fn);
++	tasklet_init(&rdma_transport->control_tasklet, dtr_control_tasklet_fn,
++		     (unsigned long)rdma_transport);
+ 
+ 	return 0;
+ }
+@@ -963,7 +966,7 @@ static void dtr_free(struct drbd_transpo
+ 		}
+ 	}
+ 
+-	timer_shutdown_sync(&rdma_transport->control_timer);
++	del_timer_sync(&rdma_transport->control_timer);
+ 
+ 	if (free_op == DESTROY_TRANSPORT) {
+ 		list_for_each_entry(drbd_path, &transport->paths, list) {
+@@ -988,7 +991,7 @@ static void dtr_free(struct drbd_transpo
+ 
+ static void dtr_control_timer_fn(struct timer_list *t)
+ {
+-	struct dtr_transport *rdma_transport = timer_container_of(rdma_transport, t, control_timer);
++	struct dtr_transport *rdma_transport = from_timer(rdma_transport, t, control_timer);
+ 	struct drbd_transport *transport = &rdma_transport->transport;
+ 
+ 	drbd_control_event(transport, TIMEOUT);
+@@ -1023,7 +1026,8 @@ static int dtr_send(struct dtr_path *pat
+ 		goto out;
+ 
+ 	err = -ENOMEM;
+-	tx_desc = kzalloc_flex(*tx_desc, sge, 1, gfp_mask);
++	tx_desc = kzalloc(sizeof(*tx_desc) + sizeof(*tx_desc->sge) * 1,
++			  gfp_mask);
+ 	if (!tx_desc)
+ 		goto out_put;
+ 
+@@ -1477,7 +1481,7 @@ static struct dtr_cm *dtr_alloc_cm(struc
+ {
+ 	struct dtr_cm *cm;
+ 
+-	cm = kzalloc_obj(*cm);
++	cm = kzalloc(sizeof(*cm), GFP_KERNEL);
+ 	if (!cm)
+ 		return NULL;
+ 
+@@ -1551,7 +1555,7 @@ static int dtr_cma_accept(struct dtr_lis
+ 				peer_addr->ss_family);
+ 		}
+ 
+-		rdma_reject(new_cm_id, NULL, 0, IB_CM_REJ_CONSUMER_DEFINED);
++		rdma_reject(new_cm_id, NULL, 0);
+ 		return -EAGAIN;
+ 	}
+ 
+@@ -1614,7 +1618,7 @@ static int dtr_cma_accept(struct dtr_lis
+ reject_unlock:
+ 	mutex_unlock(&cs->mutex);
+ reject:
+-	rdma_reject(new_cm_id, NULL, 0, IB_CM_REJ_CONSUMER_DEFINED);
++	rdma_reject(new_cm_id, NULL, 0);
+ 	kref_put(&drbd_path->kref, drbd_destroy_path);
+ 	return -EAGAIN;
+ }
+@@ -1685,7 +1689,7 @@ static void dtr_cma_retry_connect_work_f
+  */
+ static void dtr_cancel_connect_timeout(struct dtr_cm *cm)
+ {
+-	if (timer_delete(&cm->connect_timeout))
++	if (del_timer(&cm->connect_timeout))
+ 		kref_put(&cm->kref, dtr_destroy_cm); /* the armed-timer ref */
+ }
+ 
+@@ -1754,7 +1758,7 @@ static void dtr_arm_connect_timeout(stru
+ 
+ static void dtr_connect_timeout_fn(struct timer_list *t)
+ {
+-	struct dtr_cm *cm = timer_container_of(cm, t, connect_timeout);
++	struct dtr_cm *cm = from_timer(cm, t, connect_timeout);
+ 
+ 	/* the armed-timer ref becomes the work's ref */
+ 	schedule_work(&cm->connect_timeout_work);
+@@ -2285,9 +2289,9 @@ static int dtr_got_flow_control_msg(stru
+ 	return be32_to_cpu(msg->send_from_stream);
+ }
+ 
+-static void dtr_flow_control_tasklet_fn(struct tasklet_struct *t)
++static void dtr_flow_control_tasklet_fn(unsigned long data)
+ {
+-	struct dtr_path *path = from_tasklet(path, t, flow_control_tasklet);
++	struct dtr_path *path = (struct dtr_path *)data;
+ 
+ 	dtr_send_flow_control_msg(path, GFP_ATOMIC);
+ }
+@@ -2374,7 +2378,7 @@ static void dtr_suspect_work_fn(struct w
+ 
+ static void dtr_tx_timeout_fn(struct timer_list *t)
+ {
+-	struct dtr_cm *cm = timer_container_of(cm, t, tx_timeout);
++	struct dtr_cm *cm = from_timer(cm, t, tx_timeout);
+ 
+ 	/* cm->kref for armed timer becomes a ref for the work */
+ 	schedule_work(&cm->tx_timeout_work);
+@@ -2542,10 +2546,9 @@ static void __dtr_order_rx_descs_front(s
+ 	list_add(&rx_desc->list, &rdma_stream->rx_descs);
+ }
+ 
+-static void dtr_control_tasklet_fn(struct tasklet_struct *t)
++static void dtr_control_tasklet_fn(unsigned long data)
+ {
+-	struct dtr_transport *rdma_transport =
+-		from_tasklet(rdma_transport, t, control_tasklet);
++	struct dtr_transport *rdma_transport = (struct dtr_transport *)data;
+ 	struct dtr_stream *rdma_stream = &rdma_transport->stream[CONTROL_STREAM];
+ 	struct dtr_rx_desc *rx_desc, *tmp;
+ 	LIST_HEAD(rx_descs);
+@@ -2981,7 +2984,7 @@ static void dtr_tx_cqe_done(struct ib_cq
+ 	if (tx_desc)
+ 		dtr_free_tx_desc(cm, tx_desc);
+ 	if (atomic_dec_and_test(&cm->tx_descs_posted)) {
+-		bool was_active = timer_delete(&cm->tx_timeout);
++		bool was_active = del_timer(&cm->tx_timeout);
+ 
+ 		if (was_active)
+ 			kref_put(&cm->kref, dtr_destroy_cm);
+@@ -3126,7 +3129,7 @@ static int dtr_create_rx_desc(struct dtr
+ 	int err;
+ 	struct dtr_cm *cm;
+ 
+-	rx_desc = kzalloc_obj(*rx_desc, gfp_mask);
++	rx_desc = kzalloc(sizeof(*rx_desc), gfp_mask);
+ 	if (!rx_desc)
+ 		return -ENOMEM;
+ 
+@@ -3363,7 +3366,7 @@ static int __dtr_post_tx_desc(struct dtr
+ 		 * put below can be the last one, the caller still holds a cm ref.
+ 		 */
+ 		if (atomic_dec_and_test(&cm->tx_descs_posted)) {
+-			bool was_active = timer_delete(&cm->tx_timeout);
++			bool was_active = del_timer(&cm->tx_timeout);
+ 
+ 			if (was_active)
+ 				kref_put(&cm->kref, dtr_destroy_cm); /* timer ref */
+@@ -4151,7 +4154,7 @@ static int dtr_got_announce_buffer_msg(s
+ 	}
+ 
+ 	if (len) {
+-		rb = kzalloc_obj(*rb, GFP_ATOMIC);
++		rb = kzalloc(sizeof(*rb), GFP_ATOMIC);
+ 		if (!rb) {
+ 			if (__ratelimit(&rdma_transport->rate_limit))
+ 				tr_err(transport, "no memory for remote buffer; dropping connection\n");
+@@ -4564,7 +4567,7 @@ static struct dtr_local_buffer *dtr_allo
+ 	if (!cm)
+ 		return NULL;
+ 
+-	buf = kzalloc_obj(*buf, GFP_NOIO);
++	buf = kzalloc(sizeof(*buf), GFP_NOIO);
+ 	if (!buf)
+ 		goto out_put_cm;
+ 
+@@ -5709,6 +5712,7 @@ static int dtr_prepare_connect(struct dr
+ 	init_completion(&rdma_transport->connected);
+ 
+ 	/* dtr_free() shut the control timer down; make it armable again. */
++	del_timer_sync(&rdma_transport->control_timer);
+ 	timer_setup(&rdma_transport->control_timer, dtr_control_timer_fn, 0);
+ 
+ 	rdma_transport->active = true;
+@@ -5903,7 +5907,8 @@ static int dtr_send_page(struct drbd_tra
+ 	if (!dtr_transport_ok(transport))
+ 		return -ECONNRESET;
+ 
+-	tx_desc = kmalloc_flex(*tx_desc, sge, 1, GFP_NOIO);
++	tx_desc = kmalloc(sizeof(*tx_desc) + sizeof(*tx_desc->sge) * 1,
++			  GFP_NOIO);
+ 	if (!tx_desc)
+ 		return -ENOMEM;
+ 
+@@ -5925,9 +5930,9 @@ static int dtr_send_page(struct drbd_tra
+ 			kfree(tx_desc);
+ 			return -ENOMEM;
+ 		}
+-		from = kmap_local_page(caller_page);
++		from = kmap(caller_page);
+ 		memcpy(page_address(page), from + offset, size);
+-		kunmap_local(from);
++		kunmap(caller_page);
+ 		offset = 0;
+ 	}
+ 
+@@ -6174,7 +6179,8 @@ static int dtr_send_bio(struct drbd_tran
+ 				 */
+ 				chunk_max_bytes = min(chunk_max_bytes, rem_bytes);
+ 
+-				tx_desc = kzalloc_flex(*tx_desc, sge, sges_max, GFP_NOIO);
++				tx_desc = kzalloc(sizeof(*tx_desc) + sizeof(*tx_desc->sge) * sges_max,
++						  GFP_NOIO);
+ 				if (tx_desc) {
+ 					/* Each SGE spans ceil(off+len) pages; a sub-page SGE
+ 					 * straddling a boundary touches 2, so bound the
+@@ -6420,7 +6426,8 @@ static int dtr_add_path(struct drbd_path
+ 	spin_lock_init(&path->ring.lock);
+ 	INIT_WORK(&path->ring_register_work, dtr_ring_register_work_fn);
+ 	spin_lock_init(&path->send_flow_control_lock);
+-	tasklet_setup(&path->flow_control_tasklet, dtr_flow_control_tasklet_fn);
++	tasklet_init(&path->flow_control_tasklet, dtr_flow_control_tasklet_fn,
++		     (unsigned long)path);
+ 	INIT_WORK(&path->refill_rx_descs_work, dtr_refill_rx_descs_work_fn);
+ 	INIT_DELAYED_WORK(&path->cs.retry_connect_work, dtr_cma_retry_connect_work_fn);
+ 
+--- drbd_transport_rdma.c
++++ /tmp/cocci-output-868632-107ee9-drbd_transport_rdma.c
+@@ -6,6 +6,7 @@
+ #undef pr_fmt
+ #define pr_fmt(fmt)	"drbd_rdma: " fmt
+ 
++#include "drbd_wrappers.h"
+ #include <linux/module.h>
+ #include <linux/sched/signal.h>
+ #include <linux/bio.h>
+@@ -15,6 +16,7 @@
+ #include <linux/interrupt.h>
+ #include <linux/drbd.h>
+ #include <linux/drbd_nl_types.h>
++#define MSG_SPLICE_PAGES 0x8000000
+ #include "drbd_protocol.h"
+ #include "drbd_transport.h"
+ #include "linux/drbd_config.h" /* for REL_VERSION */
+@@ -361,7 +363,7 @@ static void dtr_control_timer_fn(struct
+ static void dtr_tx_timeout_work_fn(struct work_struct *work);
+ static void dtr_cma_connect_work_fn(struct work_struct *work);
+ static struct dtr_rx_desc *dtr_next_rx_desc(struct dtr_stream *rdma_stream);
+-static void dtr_control_tasklet_fn(struct tasklet_struct *t);
++static void dtr_control_tasklet_fn(unsigned long data);
+ static int dtr_init_listener(struct drbd_transport *transport, const struct sockaddr *addr,
+ 			     struct net *net, struct drbd_listener *drbd_listener);
+ static void dtr_destroy_listener(struct drbd_listener *generic_listener);
+@@ -431,7 +433,8 @@ static int dtr_init(struct drbd_transpor
+ 	for (i = DATA_STREAM; i <= CONTROL_STREAM ; i++)
+ 		dtr_init_stream(&rdma_transport->stream[i], transport);
+ 
+-	tasklet_setup(&rdma_transport->control_tasklet, dtr_control_tasklet_fn);
++	tasklet_init(&rdma_transport->control_tasklet, dtr_control_tasklet_fn,
++		     (unsigned long)rdma_transport);
+ 
+ 	return 0;
+ }
+@@ -492,7 +495,7 @@ static void dtr_free(struct drbd_transpo
+ 		}
+ 	}
+ 
+-	timer_shutdown_sync(&rdma_transport->control_timer);
++	del_timer_sync(&rdma_transport->control_timer);
+ 
+ 	if (free_op == DESTROY_TRANSPORT) {
+ 		list_for_each_entry(drbd_path, &transport->paths, list) {
+@@ -512,7 +515,7 @@ static void dtr_free(struct drbd_transpo
+ 
+ static void dtr_control_timer_fn(struct timer_list *t)
+ {
+-	struct dtr_transport *rdma_transport = timer_container_of(rdma_transport, t, control_timer);
++	struct dtr_transport *rdma_transport = from_timer(rdma_transport, t, control_timer);
+ 	struct drbd_transport *transport = &rdma_transport->transport;
+ 
+ 	drbd_control_event(transport, TIMEOUT);
+@@ -547,7 +550,8 @@ static int dtr_send(struct dtr_path *pat
+ 		goto out;
+ 
+ 	err = -ENOMEM;
+-	tx_desc = kzalloc_flex(*tx_desc, sge, 1, gfp_mask);
++	tx_desc = kzalloc(sizeof(*tx_desc) + sizeof(*tx_desc->sge) * 1,
++			  gfp_mask);
+ 	if (!tx_desc)
+ 		goto out_put;
+ 
+@@ -891,7 +895,7 @@ static struct dtr_cm *dtr_alloc_cm(struc
+ {
+ 	struct dtr_cm *cm;
+ 
+-	cm = kzalloc_obj(*cm);
++	cm = kzalloc(sizeof(*cm), GFP_KERNEL);
+ 	if (!cm)
+ 		return NULL;
+ 
+@@ -961,7 +965,7 @@ static int dtr_cma_accept(struct dtr_lis
+ 				peer_addr->ss_family);
+ 		}
+ 
+-		rdma_reject(new_cm_id, NULL, 0, IB_CM_REJ_CONSUMER_DEFINED);
++		rdma_reject(new_cm_id, NULL, 0);
+ 		return -EAGAIN;
+ 	}
+ 
+@@ -1015,7 +1019,7 @@ static int dtr_cma_accept(struct dtr_lis
+ reject_unlock:
+ 	mutex_unlock(&cs->mutex);
+ reject:
+-	rdma_reject(new_cm_id, NULL, 0, IB_CM_REJ_CONSUMER_DEFINED);
++	rdma_reject(new_cm_id, NULL, 0);
+ 	kref_put(&drbd_path->kref, drbd_destroy_path);
+ 	return -EAGAIN;
+ }
+@@ -1529,9 +1533,9 @@ static int dtr_got_flow_control_msg(stru
+ 	return be32_to_cpu(msg->send_from_stream);
+ }
+ 
+-static void dtr_flow_control_tasklet_fn(struct tasklet_struct *t)
++static void dtr_flow_control_tasklet_fn(unsigned long data)
+ {
+-	struct dtr_path *path = from_tasklet(path, t, flow_control_tasklet);
++	struct dtr_path *path = (struct dtr_path *)data;
+ 
+ 	dtr_send_flow_control_msg(path, GFP_ATOMIC);
+ }
+@@ -1592,7 +1596,7 @@ out:
+ 
+ static void dtr_tx_timeout_fn(struct timer_list *t)
+ {
+-	struct dtr_cm *cm = timer_container_of(cm, t, tx_timeout);
++	struct dtr_cm *cm = from_timer(cm, t, tx_timeout);
+ 
+ 	/* cm->kref for armed timer becomes a ref for the work */
+ 	schedule_work(&cm->tx_timeout_work);
+@@ -1684,10 +1688,9 @@ static void __dtr_order_rx_descs_front(s
+ 	list_add(&rx_desc->list, &rdma_stream->rx_descs);
+ }
+ 
+-static void dtr_control_tasklet_fn(struct tasklet_struct *t)
++static void dtr_control_tasklet_fn(unsigned long data)
+ {
+-	struct dtr_transport *rdma_transport =
+-		from_tasklet(rdma_transport, t, control_tasklet);
++	struct dtr_transport *rdma_transport = (struct dtr_transport *)data;
+ 	struct dtr_stream *rdma_stream = &rdma_transport->stream[CONTROL_STREAM];
+ 	struct dtr_rx_desc *rx_desc, *tmp;
+ 	LIST_HEAD(rx_descs);
+@@ -1945,7 +1948,7 @@ static void dtr_tx_cqe_done(struct ib_cq
+ 	if (tx_desc)
+ 		dtr_free_tx_desc(cm, tx_desc);
+ 	if (atomic_dec_and_test(&cm->tx_descs_posted)) {
+-		bool was_active = timer_delete(&cm->tx_timeout);
++		bool was_active = del_timer(&cm->tx_timeout);
+ 
+ 		if (was_active)
+ 			kref_put(&cm->kref, dtr_destroy_cm);
+@@ -2044,7 +2047,7 @@ static int dtr_create_rx_desc(struct dtr
+ 	int err;
+ 	struct dtr_cm *cm;
+ 
+-	rx_desc = kzalloc_obj(*rx_desc, gfp_mask);
++	rx_desc = kzalloc(sizeof(*rx_desc), gfp_mask);
+ 	if (!rx_desc)
+ 		return -ENOMEM;
+ 
+@@ -2237,7 +2240,7 @@ static int __dtr_post_tx_desc(struct dtr
+ 	err = ib_post_send(cm->id->qp, &send_wr, &send_wr_failed);
+ 	if (err) {
+ 		tr_err(&rdma_transport->transport, "ib_post_send() failed %d\n", err);
+-		was_active = timer_delete(&cm->tx_timeout);
++		was_active = del_timer(&cm->tx_timeout);
+ 		if (!was_active)
+ 			was_active = cancel_work_sync(&cm->tx_timeout_work);
+ 		if (was_active)
+@@ -2990,6 +2993,7 @@ static int dtr_prepare_connect(struct dr
+ 	init_completion(&rdma_transport->connected);
+ 
+ 	/* dtr_free() shut the control timer down; make it armable again. */
++	del_timer_sync(&rdma_transport->control_timer);
+ 	timer_setup(&rdma_transport->control_timer, dtr_control_timer_fn, 0);
+ 
+ 	rdma_transport->active = true;
+@@ -3184,7 +3188,8 @@ static int dtr_send_page(struct drbd_tra
+ 	if (!dtr_transport_ok(transport))
+ 		return -ECONNRESET;
+ 
+-	tx_desc = kmalloc_flex(*tx_desc, sge, 1, GFP_NOIO);
++	tx_desc = kmalloc(sizeof(*tx_desc) + sizeof(*tx_desc->sge) * 1,
++			  GFP_NOIO);
+ 	if (!tx_desc)
+ 		return -ENOMEM;
+ 
+@@ -3206,9 +3211,9 @@ static int dtr_send_page(struct drbd_tra
+ 			kfree(tx_desc);
+ 			return -ENOMEM;
+ 		}
+-		from = kmap_local_page(caller_page);
++		from = kmap(caller_page);
+ 		memcpy(page_address(page), from + offset, size);
+-		kunmap_local(from);
++		kunmap(caller_page);
+ 		offset = 0;
+ 	}
+ 
+@@ -3355,7 +3360,8 @@ static int dtr_add_path(struct drbd_path
+ 	atomic_set(&path->cs.active_state, PCS_INACTIVE);
+ 	mutex_init(&path->cs.mutex);
+ 	spin_lock_init(&path->send_flow_control_lock);
+-	tasklet_setup(&path->flow_control_tasklet, dtr_flow_control_tasklet_fn);
++	tasklet_init(&path->flow_control_tasklet, dtr_flow_control_tasklet_fn,
++		     (unsigned long)path);
+ 	INIT_WORK(&path->refill_rx_descs_work, dtr_refill_rx_descs_work_fn);
+ 	INIT_DELAYED_WORK(&path->cs.retry_connect_work, dtr_cma_retry_connect_work_fn);
+ 
+--- drbd_transport_lb-tcp.c
++++ /tmp/cocci-output-868632-baff88-drbd_transport_lb-tcp.c
+@@ -3,6 +3,7 @@
+  * Copyright (C) 2023, LINBIT HA-Solutions GmbH.
+  */
+ 
++#include "drbd_wrappers.h"
+ #include <linux/module.h>
+ #include <linux/errno.h>
+ #include <linux/socket.h>
+@@ -17,6 +18,7 @@
+ #include <linux/drbd_nl_types.h>
+ #include <linux/drbd_config.h>
+ #include <net/tcp.h>
++#define MSG_SPLICE_PAGES 0x8000000
+ #include "drbd_protocol.h"
+ #include "drbd_transport.h"
+ 
+@@ -271,7 +273,7 @@ static void dtl_free(struct drbd_transpo
+ 			drbd_path_event(transport, drbd_path);
+ 	}
+ 
+-	timer_delete_sync(&dtl_transport->control_timer);
++	del_timer_sync(&dtl_transport->control_timer);
+ 	cancel_delayed_work_sync(&dtl_transport->connect_work);
+ 	cancel_work_sync(&dtl_transport->notify_work);
+ 
+@@ -614,7 +616,7 @@ dtl_recv(struct drbd_transport *transpor
+ static int
+ _dtl_recv_page(struct dtl_transport *dtl_transport, struct page *page, int size)
+ {
+-	void *data = kmap_local_page(page);
++	void *data = kmap(page);
+ 	void *pos = data;
+ 	struct dtl_flow *flow;
+ 	int err;
+@@ -633,7 +635,7 @@ _dtl_recv_page(struct dtl_transport *dtl
+ 	}
+ 	err = pos - data;
+ out:
+-	kunmap_local(data);
++	kunmap(page);
+ 	return err;
+ }
+ 
+@@ -845,7 +847,8 @@ dtl_try_connect(struct drbd_transport *t
+ 	 * a free one dynamically.
+ 	 */
+ 	what = "bind before connect";
+-	err = sock->ops->bind(sock, (struct sockaddr_unsized *) &my_addr, path->path.my_addr_len);
++	err = sock->ops->bind(sock, (struct sockaddr *) &my_addr,
++			      path->path.my_addr_len);
+ 	if (err < 0)
+ 		goto out;
+ 
+@@ -855,7 +858,7 @@ dtl_try_connect(struct drbd_transport *t
+ 	 */
+ 	what = "connect";
+ 	dtl_hook_connecting_socket(dtl_transport, sock, true);
+-	err = sock->ops->connect(sock, (struct sockaddr_unsized *) &peer_addr,
++	err = sock->ops->connect(sock, (struct sockaddr *) &peer_addr,
+ 				   path->path.peer_addr_len, O_NONBLOCK);
+ 	if (err == -EINPROGRESS)
+ 		err = dtl_wait_connected(dtl_transport, sock, connect_int * HZ);
+@@ -1310,7 +1313,7 @@ static void dtl_incoming_connection(stru
+ 
+ static void dtl_control_timer_fn(struct timer_list *t)
+ {
+-	struct dtl_transport *dtl_transport = timer_container_of(dtl_transport, t, control_timer);
++	struct dtl_transport *dtl_transport = from_timer(dtl_transport, t, control_timer);
+ 	struct drbd_transport *transport = &dtl_transport->transport;
+ 
+ 	drbd_control_event(transport, TIMEOUT);
+@@ -1366,7 +1369,8 @@ static int dtl_init_listener(struct drbd
+ 	addr_len = addr->sa_family == AF_INET6 ? sizeof(struct sockaddr_in6)
+ 		: sizeof(struct sockaddr_in);
+ 
+-	err = s_listen->ops->bind(s_listen, (struct sockaddr_unsized *)&my_addr, addr_len);
++	err = s_listen->ops->bind(s_listen, (struct sockaddr *)&my_addr,
++				  addr_len);
+ 	if (err < 0) {
+ 		what = "bind before listen";
+ 		goto out;
+@@ -1410,15 +1414,15 @@ static void dtl_setup_socket(struct dtl_
+ 
+ 	lockdep_assert_held(&dtl_transport->sockets_mutex);
+ 	sock->sk->sk_reuse = SK_CAN_REUSE; /* SO_REUSEADDR */
+-	/* We are a block device, we are in the write-out path,
+-	 * we may need memory to facilitate memory reclaim
+-	 */
+-	sock->sk->sk_use_task_frag = false;
+ 	sock->sk->sk_allocation = GFP_ATOMIC;
+ 	sk_set_memalloc(sock->sk);
+ 
+ 	sock->sk->sk_priority = use_for_data ? TC_PRIO_INTERACTIVE_BULK : TC_PRIO_INTERACTIVE;
+-	tcp_sock_set_nodelay(sock->sk);
++	{
++		int val = 1;
++		(void)kernel_setsockopt(sock, SOL_TCP, TCP_NODELAY,
++					(char *)&val, sizeof(val));
++	}
+ 
+ 	rcu_read_lock();
+ 	nc = rcu_dereference(transport->net_conf);
+@@ -1427,15 +1431,28 @@ static void dtl_setup_socket(struct dtl_
+ 	rcu_read_unlock();
+ 
+ 	sock->sk->sk_sndtimeo = timeout;
+-	sock_set_keepalive(sock->sk);
++	{
++		int one = 1;
++		kernel_setsockopt(sock, SOL_SOCKET, SO_KEEPALIVE,
++				  (char *)&one, sizeof(one));
++	}
+ 
+ 	if (use_for_data) {
+-		if (drbd_keepidle)
+-			tcp_sock_set_keepidle(sock->sk, drbd_keepidle);
+-		if (drbd_keepcnt)
+-			tcp_sock_set_keepcnt(sock->sk, drbd_keepcnt);
+-		if (drbd_keepintvl)
+-			tcp_sock_set_keepintvl(sock->sk, drbd_keepintvl);
++		if (drbd_keepidle) {
++			kernel_setsockopt(sock, SOL_TCP, TCP_KEEPIDLE,
++					  (char *)&drbd_keepidle,
++					  sizeof(drbd_keepidle));
++		}
++		if (drbd_keepcnt) {
++			kernel_setsockopt(sock, SOL_TCP, TCP_KEEPCNT,
++					  (char *)&drbd_keepcnt,
++					  sizeof(drbd_keepcnt));
++		}
++		if (drbd_keepintvl) {
++			kernel_setsockopt(sock, SOL_TCP, TCP_KEEPINTVL,
++					  (char *)&drbd_keepintvl,
++					  sizeof(drbd_keepintvl));
++		}
+ 	}
+ 	/* The reference the flow itself holds; dtl_socket_free() drops it. */
+ 	atomic_set(&flow->users, 1);
+@@ -1771,7 +1788,7 @@ static int dtl_prepare_connect(struct dr
+ 
+ 	atomic_set(&dtl_transport->connected_paths, 0);
+ 	dtl_transport->err = 0;
+-	timer_delete_sync(&dtl_transport->control_timer);
++	del_timer_sync(&dtl_transport->control_timer);
+ 
+ 	/* Drops a leftover signal but honours a stop request: with the peer
+ 	 * gone that is the only exit from dtl_connect()'s wait.
+@@ -2005,17 +2022,14 @@ static int _dtl_send_page(struct dtl_tra
+ {
+ 	struct msghdr msg = { .msg_flags = msg_flags | MSG_NOSIGNAL };
+ 	struct drbd_transport *transport = &dtl_transport->transport;
+-	struct bio_vec bvec;
+ 	int len = size;
+ 	int err = -EIO;
+ 
+ 	do {
+ 		int sent;
+ 
+-		bvec_set_page(&bvec, page, len, offset);
+-		iov_iter_bvec(&msg.msg_iter, ITER_SOURCE, &bvec, 1, len);
+-
+-		sent = sock_sendmsg(sock, &msg);
++		sent = sock->ops->sendpage(sock, page, offset, len,
++					   msg.msg_flags);
+ 		if (sent <= 0) {
+ 			if (sent == -EAGAIN) {
+ 				if (drbd_stream_send_timed_out(transport, flow->stream_nr))
+@@ -2097,7 +2111,7 @@ static int dtl_bio_chunk_size_available(
+ 	do {
+ 		bvec = bio_iter_iovec(bio, *iter_scan);
+ 		chunk += bvec.bv_len;
+-		bio_advance_iter_single(bio, iter_scan, bvec.bv_len);
++		bio_advance_iter(bio, iter_scan, bvec.bv_len);
+ 	} while (chunk < wmem_available && iter_scan->bi_size);
+ 
+ 	return chunk;
+@@ -2120,7 +2134,7 @@ static int dtl_send_bio_pages(struct dtl
+ 		if (err)
+ 			return err;
+ 		chunk -= bvec.bv_len;
+-		bio_advance_iter_single(bio, iter, bvec.bv_len);
++		bio_advance_iter(bio, iter, bvec.bv_len);
+ 	}
+ 
+ 	return 0;
+@@ -2205,19 +2219,45 @@ static bool dtl_hint(struct drbd_transpo
+ 
+ 		switch (hint) {
+ 		case CORK:
+-			tcp_sock_set_cork(sock->sk, true);
++			{
++				int val = 1;
++				(void)kernel_setsockopt(sock, SOL_TCP,
++							TCP_CORK,
++							(char *)&val,
++							sizeof(val));
++			}
+ 			break;
+ 		case UNCORK:
+-			tcp_sock_set_cork(sock->sk, false);
++			{
++				int val = 0;
++				(void)kernel_setsockopt(sock, SOL_TCP,
++							TCP_CORK,
++							(char *)&val,
++							sizeof(val));
++			}
+ 			break;
+ 		case NODELAY:
+-			tcp_sock_set_nodelay(sock->sk);
++			{
++				int val = 1;
++				(void)kernel_setsockopt(sock, SOL_TCP,
++							TCP_NODELAY,
++							(char *)&val,
++							sizeof(val));
++			}
+ 			break;
+ 		case NOSPACE:
+-			sk_set_nospace(sock->sk);
++			if (sock->sk->sk_socket)
++				set_bit(SOCK_NOSPACE,
++					&sock->sk->sk_socket->flags);
+ 			break;
+ 		case QUICKACK:
+-			tcp_sock_set_quickack(sock->sk, 2);
++			{
++				int val = 2;
++				(void)kernel_setsockopt(sock, SOL_TCP,
++							TCP_QUICKACK,
++							(char *)&val,
++							sizeof(val));
++			}
+ 			break;
+ 		}
+ 
+--- drbd_transport.c
++++ /tmp/cocci-output-868632-457424-drbd_transport.c
+@@ -5,9 +5,11 @@
+ 
+ #define pr_fmt(fmt)	KBUILD_MODNAME ": " fmt
+ 
++#include "drbd_wrappers.h"
+ #include <linux/spinlock.h>
+ #include <linux/module.h>
+ #include <net/ipv6.h>
++#define MSG_SPLICE_PAGES 0x8000000
+ #include "drbd_transport.h"
+ #include "drbd_int.h"
+ 
+@@ -417,8 +419,17 @@ struct drbd_path *__drbd_next_path_ref(s
+ 
+ static struct bio *drbd_bio_alloc_next(struct bio *bio)
+ {
+-	return bio_alloc_bioset(bio->bi_bdev, bio->bi_max_vecs, bio->bi_opf, GFP_NOIO,
+-				bio->bi_pool);
++	{
++		struct bio *new_bio = bio_alloc_bioset(GFP_NOIO,
++						       bio->bi_max_vecs,
++						       bio->bi_pool);
++
++		if (new_bio) {
++			new_bio->bi_disk = bio->bi_disk;
++			new_bio->bi_opf = bio->bi_opf;
++		}
++		return new_bio;
++	}
+ }
+ 
+ int drbd_bio_add_page(struct drbd_transport *transport, struct bio_list *bios,
+--- drbd_state.c
++++ /tmp/cocci-output-868632-062627-drbd_state.c
+@@ -6,8 +6,10 @@
+  * Copyright (C) 2008, LINBIT HA-Solutions GmbH.
+  */
+ 
++#include "drbd_wrappers.h"
+ #include <linux/random.h>
+ #include <linux/jiffies.h>
++#define MSG_SPLICE_PAGES 0x8000000
+ #include "drbd_int.h"
+ #include "drbd_protocol.h"
+ #include "drbd_req.h"
+@@ -548,7 +550,7 @@ static bool may_be_up_to_date(struct drb
+ 		case D_DISKLESS:
+ 			if (!test_bit(__MDF_PEER_DEVICE_SEEN, &peer_md->flags))
+ 				continue;
+-			fallthrough;
++			;/* fallthrough */
+ 		case D_ATTACHING:
+ 		case D_DETACHING:
+ 		case D_FAILED:
+@@ -1266,7 +1268,7 @@ static struct after_state_change_work *a
+ 	if (test_bit(R_UNREGISTERED, &resource->flags))
+ 		return NULL;
+ 
+-	work = kmalloc_obj(*work, GFP_ATOMIC);
++	work = kmalloc(sizeof(*work), GFP_ATOMIC);
+ 	if (work) {
+ 		work->state_change = remember_state_change(resource, GFP_ATOMIC);
+ 		if (!work->state_change) {
+@@ -5500,7 +5502,7 @@ static int w_after_state_change(struct d
+ 					drbd_disk_str(device->disk_state[NOW]));
+ 
+ 			/* we may need to cancel the md_sync timer */
+-			timer_delete_sync(&device->md_sync_timer);
++			del_timer_sync(&device->md_sync_timer);
+ 
+ 			if (have_ldev)
+ 				send_new_state_to_all_peer_devices(state_change, n_device);
+@@ -6048,7 +6050,7 @@ long twopc_retry_timeout(struct drbd_res
+ 			retries = 5;
+ 		timeout = resource->res_opts.twopc_retry_timeout *
+ 			  HZ / 10 * connections * (1 << retries);
+-		timeout = get_random_u32_below(timeout);
++		timeout = (prandom_u32() % timeout);
+ 	}
+ 	return timeout;
+ }
+@@ -6294,7 +6296,7 @@ retry:
+ 	}
+ 
+ 	do
+-		reply->tid = get_random_u32();
++		reply->tid = prandom_u32();
+ 	while (!reply->tid);
+ 
+ 	clear_bit(TWOPC_RECV_SIZES_ERR, &resource->flags);
+@@ -6615,7 +6617,7 @@ retry:
+ 	reply->vnr = device->vnr;
+ 
+ 	do
+-		reply->tid = get_random_u32();
++		reply->tid = prandom_u32();
+ 	while (!reply->tid);
+ 
+ 	clear_bit(TWOPC_RECV_SIZES_ERR, &resource->flags);
+--- drbd_sender.c
++++ /tmp/cocci-output-868632-47fe33-drbd_sender.c
+@@ -6,6 +6,7 @@
+  * Copyright (C) 2008, LINBIT HA-Solutions GmbH.
+  */
+ 
++#include "drbd_wrappers.h"
+ #include <linux/drbd.h>
+ #include <linux/sched.h>
+ #include <linux/sched/signal.h>
+@@ -16,7 +17,7 @@
+ #include <linux/slab.h>
+ #include <linux/random.h>
+ #include <linux/overflow.h>
+-#include <linux/part_stat.h>
++#define MSG_SPLICE_PAGES 0x8000000
+ 
+ #include "drbd_int.h"
+ #include "drbd_protocol.h"
+@@ -93,8 +94,11 @@ static void drbd_endio_read_sec_final(st
+ 	/* Resync and online-verify reads are DRBD's own IO at this device;
+ 	 * of the reads that come through here, only the peer's is not.
+ 	 */
+-	if (!drbd_interval_is_application(&peer_req->i))
+-		atomic_add(peer_req->i.size >> 9, &device->rs_sect_done);
++	if (!drbd_interval_is_application(&peer_req->i)) {
++		if (bdev_get_queue(device->ldev->backing_bdev)->mq_ops)
++			atomic_add(peer_req->i.size >> 9,
++				   &device->rs_sect_done);
++	}
+ 	/* The depth bound holds resync reads only, so only those were
+ 	 * counted into the queue at submit.
+ 	 */
+@@ -191,7 +195,9 @@ void drbd_endio_write_sec_final(struct d
+ 	type = peer_req->i.type;
+ 
+ 	if (type == INTERVAL_RESYNC_WRITE) {
+-		atomic_add(peer_req->i.size >> 9, &device->rs_sect_done);
++		if (bdev_get_queue(device->ldev->backing_bdev)->mq_ops)
++			atomic_add(peer_req->i.size >> 9,
++				   &device->rs_sect_done);
+ 		if (!(peer_req->flags & EE_TRIM))
+ 			drbd_rs_depth_completed(device, peer_req->i.size >> 9,
+ 						peer_req->submit_jif);
+@@ -362,7 +368,7 @@ void drbd_request_endio(struct bio *bio)
+ 
+ 	/* to avoid recursion in __req_mod */
+ 	if (unlikely(status)) {
+-		enum req_op op = bio_op(bio);
++		unsigned int op = bio_op(bio);
+ 		/* A failed discard is tolerated: we do not detach or mark
+ 		 * anything out of sync. This is questionable, because with
+ 		 * discard-zeroes-if-aligned we rely on discards reading back
+@@ -556,9 +562,9 @@ static void __drbd_csum_bio(struct bio *
+ 	bio_for_each_segment(bvec, bio, iter) {
+ 		u8 *src;
+ 
+-		src = bvec_kmap_local(&bvec);
++		src = kmap_atomic(bvec.bv_page) + bvec.bv_offset;
+ 		crypto_shash_update(desc, src, bvec.bv_len);
+-		kunmap_local(src);
++		kunmap_atomic(src);
+ 	}
+ }
+ 
+@@ -830,7 +836,7 @@ bool drbd_flush_connect_needs_restart(st
+ 
+ void resync_timer_fn(struct timer_list *t)
+ {
+-	struct drbd_peer_device *peer_device = timer_container_of(peer_device, t, resync_timer);
++	struct drbd_peer_device *peer_device = from_timer(peer_device, t, resync_timer);
+ 
+ 	drbd_queue_work_if_unqueued(
+ 		&peer_device->connection->sender_work,
+@@ -870,7 +876,7 @@ struct fifo_buffer *fifo_alloc(unsigned
+ {
+ 	struct fifo_buffer *fb;
+ 
+-	fb = kzalloc_flex(*fb, values, fifo_size, GFP_NOIO);
++	fb = kzalloc(sizeof(*fb) + sizeof(*fb->values) * fifo_size, GFP_NOIO);
+ 	if (!fb)
+ 		return NULL;
+ 
+@@ -2005,7 +2011,7 @@ static void queue_resync_finished(struct
+ 	struct drbd_connection *connection = peer_device->connection;
+ 	struct resync_finished_work *rfw;
+ 
+-	rfw = kmalloc_obj(*rfw, GFP_ATOMIC);
++	rfw = kmalloc(sizeof(*rfw), GFP_ATOMIC);
+ 	if (!rfw) {
+ 		drbd_err(peer_device, "Warn failed to kmalloc(dw).\n");
+ 		return;
+@@ -2312,7 +2318,7 @@ static bool all_zero(struct drbd_peer_re
+ 
+ 	bio_list_for_each(bio, &peer_req->bios) {
+ 		bio_for_each_segment(bvec, bio, iter) {
+-			unsigned long *d = bvec_virt(&bvec);
++			unsigned long *d = (page_address(bvec.bv_page) + bvec.bv_offset);
+ 			unsigned int i, words = bvec.bv_len / sizeof(*d);
+ 
+ 			for (i = 0; i < words; i++) {
+@@ -3165,7 +3171,9 @@ void drbd_rs_controller_reset(struct drb
+ 	peer_device->rs_pacing_credit = 0;
+ 	peer_device->rs_mxb_limited = 0;
+ 	clear_bit(RS_MXB_LIMITED_LOGGED, peer_device->flags);
+-	peer_device->rs_last_events = (int)part_stat_read_accum(disk->part0, sectors)
++	peer_device->rs_last_events = (int)part_stat_read(&disk->part0,
++							  sectors[0]) + (int)part_stat_read(&disk->part0,
++											    sectors[1])
+ 		- atomic_read(&device->rs_sect_done);
+ 
+ 	/* Measure this device now rather than trust what it did last time: it
+@@ -3195,7 +3203,7 @@ void drbd_rs_controller_reset(struct drb
+ 
+ void start_resync_timer_fn(struct timer_list *t)
+ {
+-	struct drbd_peer_device *peer_device = timer_container_of(peer_device, t,
++	struct drbd_peer_device *peer_device = from_timer(peer_device, t,
+ 			start_resync_timer);
+ 	drbd_peer_device_post_work(peer_device, RS_START);
+ }
+--- drbd_req.c
++++ /tmp/cocci-output-868632-e3fb8a-drbd_req.c
+@@ -6,10 +6,12 @@
+  * Copyright (C) 2008, LINBIT HA-Solutions GmbH.
+  */
+ 
++#include "drbd_wrappers.h"
+ #include <linux/module.h>
+ 
+ #include <linux/slab.h>
+ #include <linux/drbd.h>
++#define MSG_SPLICE_PAGES 0x8000000
+ #include "drbd_int.h"
+ #include "drbd_req.h"
+ 
+@@ -147,7 +149,7 @@ int w_queue_peer_ack(struct drbd_work *w
+ 
+ 	list_for_each_entry_safe(req, tmp, &work_list, list) {
+ 		struct drbd_peer_ack *peer_ack =
+-			kzalloc_obj(struct drbd_peer_ack);
++			kzalloc(sizeof(struct drbd_peer_ack), GFP_KERNEL);
+ 
+ 		peer_ack->resource = resource;
+ 		INIT_LIST_HEAD(&peer_ack->list);
+@@ -683,7 +685,9 @@ void drbd_req_complete(struct drbd_reque
+ 		start_new_tl_epoch(device->resource);
+ 
+ 	/* Update disk stats */
+-	bio_end_io_acct(req->master_bio, req->start_jif);
++	generic_end_io_acct(req->device->rq_queue,
++			    bio_data_dir(req->master_bio),
++			    &req->device->vdisk->part0, req->start_jif);
+ 
+ 	if (device->cached_err_io) {
+ 		ok = 0;
+@@ -1291,7 +1295,7 @@ void __req_mod(struct drbd_request *req,
+ 	case READ_COMPLETED_WITH_ERROR:
+ 		drbd_set_all_out_of_sync(device, -1, req->i.sector, req->i.size);
+ 		drbd_report_io_error(device, req);
+-		fallthrough;
++		;/* fallthrough */
+ 	case READ_AHEAD_COMPLETED_WITH_ERROR:
+ 		mod_rq_state(req, m, peer_device, RQ_LOCAL_PENDING, RQ_LOCAL_COMPLETED);
+ 		break;
+@@ -1445,7 +1449,7 @@ void __req_mod(struct drbd_request *req,
+ 		spin_lock_irqsave(&req->rq_lock, flags);
+ 		req->net_rq_state[idx] |= RQ_NET_SIS;
+ 		spin_unlock_irqrestore(&req->rq_lock, flags);
+-		fallthrough;
++		;/* fallthrough */
+ 	case WRITE_ACKED_BY_PEER:
+ 		/* Normal operation protocol C: successfully written on peer.
+ 		 * During resync, even in protocol != C,
+@@ -1642,7 +1646,7 @@ static bool remote_due_to_read_balancing
+ 		/* originally, this used the bdi congestion framework,
+ 		 * but that was removed in linux 5.18.
+ 		 * so just never report the lower device as congested. */
+-		return false;
++		return bdi_read_congested(device->ldev->backing_bdev->bd_disk->queue->backing_dev_info);
+ 	case RB_LEAST_PENDING:
+ 		return atomic_read(&device->local_cnt) >
+ 			atomic_read(&peer_device->ap_pending_cnt) + atomic_read(&peer_device->rs_pending_cnt);
+@@ -1988,7 +1992,7 @@ drbd_submit_req_private_bio(struct drbd_
+ 		} else if (bio_op(bio) == REQ_OP_DISCARD) {
+ 			drbd_process_discard_or_zeroes_req(req, EE_TRIM);
+ 		} else {
+-			submit_bio_noacct(bio);
++			generic_make_request(bio);
+ 		}
+ 		put_ldev(device);
+ 	} else {
+@@ -2055,10 +2059,14 @@ drbd_request_prepare(struct drbd_device
+ 	}
+ 
+ 	/* Update disk stats */
+-	req->start_jif = bio_start_io_acct(req->master_bio);
++	req->start_jif = start_jif;
++	generic_start_io_acct(req->device->rq_queue,
++			      bio_data_dir(req->master_bio), req->i.size >> 9,
++			      &req->device->vdisk->part0);
+ 
+ 	if (get_ldev(device)) {
+-		req->private_bio = bio_alloc_clone(device->ldev->backing_bdev, bio, GFP_NOIO, &drbd_io_bio_set);
++		req->private_bio = bio_clone_fast(bio, GFP_NOIO,
++						  &drbd_io_bio_set);
+ 		if (!req->private_bio) {
+ 			drbd_err(device, "could not bio_alloc_clone() req->private_bio\n");
+ 			kfree(req);
+@@ -2947,9 +2955,9 @@ static bool bio_bad(struct drbd_device *
+  *                                           v
+  *                                   Request state machine
+  */
+-void drbd_submit_bio(struct bio *bio)
++blk_qc_t drbd_make_request(struct request_queue *q, struct bio *bio)
+ {
+-	struct drbd_device *device = bio->bi_bdev->bd_disk->private_data;
++	struct drbd_device *device = bio->bi_disk->private_data;
+ #ifdef CONFIG_DRBD_TIMING_STATS
+ 	ktime_t start_kt;
+ #endif
+@@ -2958,17 +2966,15 @@ void drbd_submit_bio(struct bio *bio)
+ 	if (drbd_reject_write_early(device, bio)) {
+ 		bio->bi_status = BLK_STS_IOERR;
+ 		bio_endio(bio);
+-		return;
++		return BLK_QC_T_NONE;
+ 	}
+ 
+-	bio = bio_split_to_limits(bio);
+-	if (!bio)
+-		return;
++	blk_queue_split(bio->bi_disk->queue, &bio);
+ 
+ 	if (device->cached_err_io || bio_bad(device, bio)) {
+ 		bio->bi_status = BLK_STS_IOERR;
+ 		bio_endio(bio);
+-		return;
++		return BLK_QC_T_NONE;
+ 	}
+ 
+ 	/* This is both an optimization: READ of size 0, nothing to do
+@@ -2980,13 +2986,14 @@ void drbd_submit_bio(struct bio *bio)
+ 	if (bio_op(bio) == REQ_OP_READ && bio->bi_iter.bi_size == 0) {
+ 		WARN_ONCE(1, "size zero read from upper layers");
+ 		bio_endio(bio);
+-		return;
++		return BLK_QC_T_NONE;
+ 	}
+ 
+ 	ktime_get_accounting(start_kt);
+ 	start_jif = jiffies;
+ 
+ 	__drbd_make_request(device, bio, start_kt, start_jif);
++	return BLK_QC_T_NONE;
+ }
+ 
+ static unsigned long time_min_in_future(unsigned long now,
+@@ -3087,7 +3094,7 @@ static bool net_timeout_reached(struct d
+ 
+ void request_timer_fn(struct timer_list *t)
+ {
+-	struct drbd_device *device = timer_container_of(device, t, request_timer);
++	struct drbd_device *device = from_timer(device, t, request_timer);
+ 	struct drbd_resource *resource = device->resource;
+ 	struct drbd_connection *connection;
+ 	struct drbd_request *req_read, *req_write;
+@@ -3262,7 +3269,7 @@ void drbd_handle_io_error_(struct drbd_d
+ 			}
+ 			break;
+ 		}
+-		fallthrough;	/* for DRBD_META_IO_ERROR or DRBD_FORCE_DETACH */
++		;/* fallthrough */	/* for DRBD_META_IO_ERROR or DRBD_FORCE_DETACH */
+ 	case EP_DETACH:
+ 	case EP_CALL_HELPER:
+ 		/* Force-detach is not really an IO error, but rather a
+--- drbd_receiver.c
++++ /tmp/cocci-output-868632-64681e-drbd_receiver.c
+@@ -6,6 +6,7 @@
+  * Copyright (C) 2008, LINBIT HA-Solutions GmbH.
+  */
+ 
++#include "drbd_wrappers.h"
+ #include <net/sock.h>
+ 
+ #include <linux/bio.h>
+@@ -22,7 +23,7 @@
+ #include <linux/vmalloc.h>
+ #include <linux/random.h>
+ #include <net/ipv6.h>
+-#include <linux/part_stat.h>
++#define MSG_SPLICE_PAGES 0x8000000
+ 
+ #include "drbd_int.h"
+ #include "drbd_meta_data.h"
+@@ -262,6 +263,11 @@ enum rcv_timeou_kind {
+ 	PING_TIMEOUT,
+ 	REGULAR_TIMEOUT,
+ };
++#include <linux/mempool.h>
++static inline bool mempool_is_saturated(mempool_t *pool)
++{
++	return READ_ONCE(pool->curr_nr) >= pool->min_nr;
++}
+ 
+ int drbd_do_features(struct drbd_connection *connection);
+ int drbd_do_auth(struct drbd_connection *connection);
+@@ -407,7 +413,7 @@ __drbd_alloc_pages(struct drbd_connectio
+ static struct page *alloc_pages_throttled(struct drbd_connection *connection, gfp_t gfp_mask,
+ 					  unsigned int size, bool throttle)
+ {
+-	int order = max(ilog2(size) - PAGE_SHIFT, 0);
++	int order = 0/* Multi page bvecs not supported on this kernel */;
+ 	struct page *page;
+ 
+ 	if (order && drbd_insert_fault_conn(connection, DRBD_FAULT_BIO_TOO_SMALL))
+@@ -524,26 +530,30 @@ void drbd_get_page(struct drbd_transport
+ EXPORT_SYMBOL(drbd_get_page);
+ 
+ static int
+-peer_req_alloc_bio(struct drbd_peer_request *peer_req, size_t size, gfp_t gfp_mask, blk_opf_t opf,
++peer_req_alloc_bio(struct drbd_peer_request *peer_req, size_t size, gfp_t gfp_mask,
++		   unsigned int opf,
+ 		   bool throttle)
+ {
+ 	struct drbd_peer_device *peer_device = peer_req->peer_device;
+ 	struct drbd_transport *transport = &peer_device->connection->transport;
+ 	struct drbd_device *device = peer_device->device;
+-	enum req_op op = opf & REQ_OP_MASK;
++	unsigned int op = opf & REQ_OP_MASK;
+ 	unsigned short nr_vecs;
+ 	struct page *page;
+ 	struct bio *bio;
+ 
+ 	nr_vecs = DIV_ROUND_UP(size, PAGE_SIZE);
+-	if (nr_vecs > BIO_MAX_VECS)
+-		nr_vecs = BIO_MAX_VECS;
++	if (nr_vecs > BIO_MAX_PAGES)
++		nr_vecs = BIO_MAX_PAGES;
+ 
+ 	if (drbd_insert_fault(device, DRBD_FAULT_BIO_TOO_SMALL))
+ 		nr_vecs = DIV_ROUND_UP(nr_vecs, 4);
+ 
+-	bio = bio_alloc_bioset(device->ldev->backing_bdev, nr_vecs, opf, gfp_mask,
+-			       &drbd_peer_bio_set);
++	bio = bio_alloc_bioset(gfp_mask, nr_vecs, &drbd_peer_bio_set);
++	if (bio) {
++		bio_set_dev(bio, device->ldev->backing_bdev);
++		bio->bi_opf = opf;
++	}
+ 	if (!bio)
+ 		return -ENOMEM;
+ 
+@@ -589,7 +599,7 @@ out_free_pages:
+  */
+ struct drbd_peer_request *
+ drbd_alloc_peer_req(struct drbd_peer_device *peer_device, gfp_t gfp_mask,
+-		    size_t size, blk_opf_t opf)
++		    size_t size, unsigned int opf)
+ {
+ 	struct drbd_device *device = peer_device->device;
+ 	struct drbd_peer_request *peer_req;
+@@ -963,7 +973,7 @@ void wait_initial_states_received(struct
+ 
+ void connect_timer_fn(struct timer_list *t)
+ {
+-	struct drbd_connection *connection = timer_container_of(connection, t, connect_timer);
++	struct drbd_connection *connection = from_timer(connection, t, connect_timer);
+ 
+ 	drbd_queue_work(&connection->sender_work, &connection->connect_timer_work);
+ }
+@@ -1674,9 +1684,8 @@ static void one_flush_endio(struct bio *
+ 
+ static void submit_one_flush(struct drbd_device *device, struct issue_flush_context *ctx)
+ {
+-	struct bio *bio = bio_alloc(device->ldev->backing_bdev, 0,
+-			REQ_OP_WRITE | REQ_PREFLUSH, GFP_NOIO);
+-	struct one_flush_context *octx = kmalloc_obj(*octx, GFP_NOIO);
++	struct bio *bio = bio_alloc(GFP_NOIO, 0);
++	struct one_flush_context *octx = kmalloc(sizeof(*octx), GFP_NOIO);
+ 
+ 	if (!octx) {
+ 		drbd_warn(device, "Could not allocate a octx, CANNOT ISSUE FLUSH\n");
+@@ -1694,12 +1703,14 @@ static void submit_one_flush(struct drbd
+ 
+ 	octx->device = device;
+ 	octx->ctx = ctx;
++	bio_set_dev(bio, device->ldev->backing_bdev);
+ 	bio->bi_private = octx;
+ 	bio->bi_end_io = one_flush_endio;
+ 
+ 	device->flush_jif = jiffies;
+ 	set_bit(FLUSH_PENDING, &device->flags);
+ 	atomic_inc(&ctx->pending);
++	bio->bi_opf = REQ_OP_WRITE | REQ_PREFLUSH;
+ 	submit_bio(bio);
+ }
+ 
+@@ -1930,7 +1941,7 @@ static enum finish_epoch drbd_may_finish
+ 	if (schedule_flush) {
+ 		struct flush_work *fw;
+ 
+-		fw = kmalloc_obj(*fw, GFP_ATOMIC);
++		fw = kmalloc(sizeof(*fw), GFP_ATOMIC);
+ 		if (fw) {
+ 			fw->w.cb = w_flush;
+ 			fw->epoch = epoch;
+@@ -2043,7 +2054,8 @@ int drbd_issue_discard_or_zero_out(struc
+ 	granularity = max(q->limits.discard_granularity >> 9, 1U);
+ 	alignment = (bdev_discard_alignment(bdev) >> 9) % granularity;
+ 
+-	max_discard_sectors = min(bdev_max_discard_sectors(bdev), (1U << 22));
++	max_discard_sectors = min(bdev_get_queue(bdev)->limits.max_discard_sectors,
++				  (1U << 22));
+ 	max_discard_sectors -= max_discard_sectors % granularity;
+ 	if (unlikely(!max_discard_sectors))
+ 		goto zero_out;
+@@ -2067,7 +2079,8 @@ int drbd_issue_discard_or_zero_out(struc
+ 		start = tmp;
+ 	}
+ 	while (nr_sectors >= max_discard_sectors) {
+-		err |= blkdev_issue_discard(bdev, start, max_discard_sectors, GFP_NOIO);
++		err |= blkdev_issue_discard(bdev, start, max_discard_sectors,
++					    GFP_NOIO, 0);
+ 		nr_sectors -= max_discard_sectors;
+ 		start += max_discard_sectors;
+ 	}
+@@ -2079,7 +2092,8 @@ int drbd_issue_discard_or_zero_out(struc
+ 		nr = nr_sectors;
+ 		nr -= (unsigned int)nr % granularity;
+ 		if (nr) {
+-			err |= blkdev_issue_discard(bdev, start, nr, GFP_NOIO);
++			err |= blkdev_issue_discard(bdev, start, nr, GFP_NOIO,
++						    0);
+ 			nr_sectors -= nr;
+ 			start += nr;
+ 		}
+@@ -2097,7 +2111,7 @@ static bool can_do_reliable_discards(str
+ 	struct drbd_disk_conf *dc;
+ 	bool can_do;
+ 
+-	if (!bdev_max_discard_sectors(device->ldev->backing_bdev))
++	if (!bdev_get_queue(device->ldev->backing_bdev)->limits.max_discard_sectors)
+ 		return false;
+ 
+ 	rcu_read_lock();
+@@ -2177,6 +2191,9 @@ int drbd_submit_peer_request(struct drbd
+ 	 */
+ 	if (peer_req->flags & (EE_TRIM|EE_ZEROOUT)) {
+ 		peer_req->submit_jif = jiffies;
++		if (!bdev_get_queue(peer_req->peer_device->device->ldev->backing_bdev)->mq_ops && !drbd_interval_is_application(&peer_req->i))
++			atomic_add(peer_req->i.size >> 9,
++				   &peer_req->peer_device->device->rs_sect_done);
+ 
+ 		/* ldev_safe: a peer_req has a ldev reference */
+ 		drbd_issue_peer_discard_or_zero_out(device, peer_req);
+@@ -2215,6 +2232,9 @@ int drbd_submit_peer_request(struct drbd
+ 
+ 	/* for debugfs: update timestamp, mark as submitted */
+ 	peer_req->submit_jif = jiffies;
++	if (!bdev_get_queue(peer_req->peer_device->device->ldev->backing_bdev)->mq_ops && !drbd_interval_is_application(&peer_req->i))
++		atomic_add(peer_req->i.size >> 9,
++			   &peer_req->peer_device->device->rs_sect_done);
+ 	while ((bio = bio_list_pop(&bios))) {
+ 		/* bio_list_pop() clears bio->bi_next; it is a kernel-private
+ 		 * field used during I/O; used temprorarily by DRBD pre submit
+@@ -2307,7 +2327,7 @@ int w_e_reissue(struct drbd_work *w, int
+ 		drbd_queue_work(&connection->sender_work,
+ 				&peer_req->w);
+ 		/* retry later */
+-		fallthrough;
++		;/* fallthrough */
+ 	case 0:
+ 		/* keep worker happy and connection up */
+ 		return 0;
+@@ -2394,7 +2414,7 @@ static int receive_Barrier(struct drbd_c
+ 
+ 	/* receiver context, in the writeout path of the other node.
+ 	 * avoid potential distributed deadlock */
+-	epoch = kzalloc_obj(struct drbd_epoch, GFP_NOIO);
++	epoch = kzalloc(sizeof(struct drbd_epoch), GFP_NOIO);
+ 	if (!epoch) {
+ 		drbd_warn(connection, "Allocation of an epoch failed, slowing down\n");
+ 		issue_flush = !test_and_set_bit(DE_BARRIER_IN_NEXT_EPOCH_ISSUED, &connection->current_epoch->flags);
+@@ -2502,11 +2522,11 @@ static void copy_bio_list(struct bio_lis
+ 		unsigned int len = min(sv.bv_len, dv.bv_len);
+ 		void *s, *d;
+ 
+-		s = kmap_local_page(sv.bv_page);
+-		d = kmap_local_page(dv.bv_page);
++		s = kmap(sv.bv_page);
++		d = kmap(dv.bv_page);
+ 		memcpy(d + dv.bv_offset, s + sv.bv_offset, len);
+-		kunmap_local(d);
+-		kunmap_local(s);
++		kunmap(dv.bv_page);
++		kunmap(sv.bv_page);
+ 
+ 		bio_advance_iter(sb, &si, len);
+ 		if (!si.bi_size) {
+@@ -2675,7 +2695,7 @@ read_in_block(struct drbd_peer_request *
+ 		drbd_err(device, "Fault injection: Corrupting data on receive, sector %llu\n",
+ 				d->sector);
+ 
+-		data = bvec_virt(&bio->bi_io_vec[0]);
++		data = (page_address(bio->bi_io_vec[0].bv_page) + bio->bi_io_vec[0].bv_offset);
+ 		data[0] = ~data[0];
+ 	}
+ 
+@@ -2745,11 +2765,11 @@ static int recv_dless_read(struct drbd_p
+ 	D_ASSERT(peer_device->device, sector == bio->bi_iter.bi_sector);
+ 
+ 	bio_for_each_segment(bvec, bio, iter) {
+-		void *mapped = bvec_kmap_local(&bvec);
++		void *mapped = kmap(bvec.bv_page) + bvec.bv_offset;
+ 
+ 		expect = min_t(int, data_size, bvec.bv_len);
+ 		err = drbd_recv_into(peer_device->connection, mapped, expect);
+-		kunmap_local(mapped);
++		kunmap(bvec.bv_page);
+ 		if (err)
+ 			return err;
+ 		data_size -= expect;
+@@ -2916,7 +2936,7 @@ void drbd_queue_update_peers(struct drbd
+ 	struct drbd_device *device = peer_device->device;
+ 	struct update_peers_work *upw;
+ 
+-	upw = kmalloc_obj(*upw, GFP_ATOMIC | __GFP_NOWARN);
++	upw = kmalloc(sizeof(*upw), GFP_ATOMIC | __GFP_NOWARN);
+ 	if (upw) {
+ 		upw->sector_start = sector_start;
+ 		upw->sector_end = sector_end;
+@@ -4083,7 +4103,7 @@ static int wait_for_and_update_peer_seq(
+ 	return ret;
+ }
+ 
+-static enum req_op wire_flags_to_bio_op(u32 dpf)
++static unsigned int wire_flags_to_bio_op(u32 dpf)
+ {
+ 	if (dpf & DP_ZEROES)
+ 		return REQ_OP_WRITE_ZEROES;
+@@ -4093,9 +4113,9 @@ static enum req_op wire_flags_to_bio_op(
+ }
+ 
+ /* see also bio_flags_to_wire() */
+-static blk_opf_t wire_flags_to_bio(struct drbd_connection *connection, u32 dpf)
++static unsigned int wire_flags_to_bio(struct drbd_connection *connection, u32 dpf)
+ {
+-	blk_opf_t opf = wire_flags_to_bio_op(dpf) |
++	unsigned int opf = wire_flags_to_bio_op(dpf) |
+ 		(dpf & DP_RW_SYNC ? REQ_SYNC : 0);
+ 
+ 	/* we used to communicate one bit only in older DRBD */
+@@ -4251,7 +4271,7 @@ static int queue_dagtag_wait_req(struct
+ 	struct drbd_dagtag_wait_req *wait;
+ 	bool queued = false;
+ 
+-	wait = kmalloc_obj(*wait, GFP_NOIO);
++	wait = kmalloc(sizeof(*wait), GFP_NOIO);
+ 	if (!wait)
+ 		return -ENOMEM;
+ 
+@@ -4642,7 +4662,7 @@ static void drbd_withhold_ack_until_sour
+ 		peer_req->flags |= EE_WAIT_FOR_SOURCE;
+ 		peer_req->wait_source_node_id = sync_source->node_id;
+ 
+-		send = kzalloc_obj(*send, GFP_NOIO);
++		send = kzalloc(sizeof(*send), GFP_NOIO);
+ 		if (!send) {
+ 			/* No request goes out; have e_end_block() refuse the write. */
+ 			peer_req->flags |= EE_SOURCE_UNREACHABLE;
+@@ -4984,7 +5004,8 @@ bool drbd_rs_c_min_rate_throttle(struct
+ 	if (c_min_rate == 0)
+ 		return false;
+ 
+-	curr_events = (int)part_stat_read_accum(disk->part0, sectors)
++	curr_events = (int)part_stat_read(&disk->part0, sectors[0]) + (int)part_stat_read(&disk->part0,
++											  sectors[1])
+ 		- atomic_read(&device->rs_sect_done);
+ 
+ 	if (atomic_read(&device->ap_actlog_cnt) || curr_events - peer_device->rs_last_events > 64) {
+@@ -5589,7 +5610,7 @@ static int receive_common_data_request(s
+ 			case P_OV_DAGTAG_REQ:
+ 				drbd_verify_skipped_block(peer_device, sector, size);
+ 				verify_progress(peer_device, sector, size);
+-				fallthrough;
++				;/* fallthrough */
+ 			case P_RS_DATA_REQUEST:
+ 			case P_RS_DAGTAG_REQ:
+ 			case P_CSUM_RS_REQUEST:
+@@ -5617,7 +5638,7 @@ static int receive_common_data_request(s
+ 		   then we would do something smarter here than reading
+ 		   the block... */
+ 		peer_req->flags |= EE_RS_THIN_REQ;
+-		fallthrough;
++		;/* fallthrough */
+ 	case P_RS_DATA_REQUEST:
+ 	case P_RS_DAGTAG_REQ:
+ 		peer_req->i.type = INTERVAL_RESYNC_READ;
+@@ -6022,7 +6043,7 @@ static enum sync_strategy drbd_asb_recov
+ 			rv = SYNC_SOURCE_USE_BITMAP;
+ 			break;
+ 		}
+-		fallthrough;	/* to one of the other strategies */
++		;/* fallthrough */	/* to one of the other strategies */
+ 	case ASB_DISCARD_OLDER_PRI:
+ 		if (self == 0 && peer == 1) {
+ 			rv = SYNC_SOURCE_USE_BITMAP;
+@@ -6034,7 +6055,7 @@ static enum sync_strategy drbd_asb_recov
+ 		}
+ 		drbd_warn(peer_device, "Discard younger/older primary did not find a decision\n"
+ 			  "Using discard-least-changes instead\n");
+-		fallthrough;
++		;/* fallthrough */
+ 	case ASB_DISCARD_ZERO_CHG:
+ 		if (ch_peer == 0 && ch_self == 0) {
+ 			rv = test_bit(RESOLVE_CONFLICTS, &peer_device->connection->transport.flags)
+@@ -6052,7 +6073,7 @@ static enum sync_strategy drbd_asb_recov
+ 		}
+ 		if (after_sb_0p == ASB_DISCARD_ZERO_CHG)
+ 			break;
+-		fallthrough;
++		;/* fallthrough */
+ 	case ASB_DISCARD_LEAST_CHG:
+ 		if	(ch_self < ch_peer)
+ 			rv = SYNC_TARGET_USE_BITMAP;
+@@ -7417,7 +7438,7 @@ static enum sync_strategy drbd_attach_ha
+ 		switch (rr_conflict) {
+ 		case ASB_CALL_HELPER:
+ 			drbd_maybe_khelper(device, connection, "pri-lost");
+-			fallthrough;
++			;/* fallthrough */
+ 		case ASB_DISCONNECT:
+ 		case ASB_RETRY_CONNECT:
+ 			drbd_err(peer_device,
+@@ -7634,7 +7655,7 @@ static enum sync_strategy drbd_sync_hand
+ 		switch (rr_conflict) {
+ 		case ASB_CALL_HELPER:
+ 			drbd_maybe_khelper(device, connection, "pri-lost");
+-			fallthrough;
++			;/* fallthrough */
+ 		case ASB_DISCONNECT:
+ 		case ASB_RETRY_CONNECT:
+ 			drbd_err(peer_device, "I shall become SyncTarget, but I am primary!\n");
+@@ -7825,7 +7846,7 @@ static int receive_protocol(struct drbd_
+ 		}
+ 	}
+ 
+-	new_net_conf = kmalloc_obj(struct drbd_net_conf);
++	new_net_conf = kmalloc(sizeof(struct drbd_net_conf), GFP_KERNEL);
+ 	if (!new_net_conf)
+ 		goto disconnect;
+ 
+@@ -7859,7 +7880,8 @@ static int receive_protocol(struct drbd_
+ 		drbd_info(connection, "peer data-integrity-alg: %s\n",
+ 			  integrity_alg[0] ? integrity_alg : "(none)");
+ 
+-	kvfree_rcu_mightsleep(old_net_conf);
++	synchronize_rcu();
++	kfree(old_net_conf);
+ 	return 0;
+ 
+ disconnect_rcu_unlock:
+@@ -8007,21 +8029,25 @@ static int receive_SyncParam(struct drbd
+ 		}
+ 
+ 		if (verify_tfm || csums_tfm) {
+-			new_net_conf = kzalloc_obj(struct drbd_net_conf);
++			new_net_conf = kzalloc(sizeof(struct drbd_net_conf),
++					       GFP_KERNEL);
+ 			if (!new_net_conf)
+ 				goto disconnect;
+ 
+ 			*new_net_conf = *old_net_conf;
+ 
+ 			if (verify_tfm) {
+-				strscpy(new_net_conf->verify_alg, p->verify_alg);
++				strscpy(new_net_conf->verify_alg,
++					p->verify_alg,
++					sizeof(new_net_conf->verify_alg));
+ 				new_net_conf->verify_alg_len = strlen(p->verify_alg) + 1;
+ 				crypto_free_shash(connection->verify_tfm);
+ 				connection->verify_tfm = verify_tfm;
+ 				drbd_info(device, "using verify-alg: \"%s\"\n", p->verify_alg);
+ 			}
+ 			if (csums_tfm) {
+-				strscpy(new_net_conf->csums_alg, p->csums_alg);
++				strscpy(new_net_conf->csums_alg, p->csums_alg,
++					sizeof(new_net_conf->csums_alg));
+ 				new_net_conf->csums_alg_len = strlen(p->csums_alg) + 1;
+ 				crypto_free_shash(connection->csums_tfm);
+ 				connection->csums_tfm = csums_tfm;
+@@ -8344,7 +8370,8 @@ static int receive_sizes(struct drbd_con
+ 		if (my_usize != p_usize) {
+ 			struct drbd_disk_conf *old_disk_conf, *new_disk_conf;
+ 
+-			new_disk_conf = kzalloc_obj(struct drbd_disk_conf);
++			new_disk_conf = kzalloc(sizeof(struct drbd_disk_conf),
++						GFP_KERNEL);
+ 			if (!new_disk_conf) {
+ 				err = -ENOMEM;
+ 				goto out;
+@@ -8355,7 +8382,8 @@ static int receive_sizes(struct drbd_con
+ 			new_disk_conf->disk_size = p_usize;
+ 
+ 			rcu_assign_pointer(device->ldev->disk_conf, new_disk_conf);
+-			kvfree_rcu_mightsleep(old_disk_conf);
++			synchronize_rcu();
++			kfree(old_disk_conf);
+ 
+ 			drbd_info(peer_device, "Peer sets u_size to %llu sectors (old: %llu)\n",
+ 				 (unsigned long long)p_usize, (unsigned long long)my_usize);
+@@ -9512,7 +9540,7 @@ static void drbd_abort_twopc(struct drbd
+ 
+ void twopc_timer_fn(struct timer_list *t)
+ {
+-	struct drbd_resource *resource = timer_container_of(resource, t, twopc_timer);
++	struct drbd_resource *resource = from_timer(resource, t, twopc_timer);
+ 	unsigned long irq_flags;
+ 
+ 	write_lock_irqsave(&resource->state_rwlock, irq_flags);
+@@ -9851,7 +9879,8 @@ drbd_commit_size_change(struct drbd_devi
+ 		drbd_info(device, "New u_size %llu sectors\n",
+ 			  (unsigned long long)tr->user_size);
+ 
+-		new_disk_conf = kzalloc_obj(struct drbd_disk_conf);
++		new_disk_conf = kzalloc(sizeof(struct drbd_disk_conf),
++					GFP_KERNEL);
+ 		if (!new_disk_conf) {
+ 			device->ldev->disk_conf->disk_size = tr->user_size;
+ 			goto cont;
+@@ -9862,7 +9891,8 @@ drbd_commit_size_change(struct drbd_devi
+ 		new_disk_conf->disk_size = tr->user_size;
+ 
+ 		rcu_assign_pointer(device->ldev->disk_conf, new_disk_conf);
+-		kvfree_rcu_mightsleep(old_disk_conf);
++		synchronize_rcu();
++		kfree(old_disk_conf);
+ 	}
+ cont:
+ 	dd = drbd_determine_dev_size(device, tr->new_size, tr->dds_flags | DDSF_2PC, rs);
+@@ -10338,7 +10368,7 @@ match:
+ 				drbd_err(resource, "FATAL: Local commit of prepared %u failed!\n",
+ 					 reply->tid);
+ 
+-			timer_delete(&resource->twopc_timer);
++			del_timer(&resource->twopc_timer);
+ 		}
+ 
+ 		nested_twopc_request(resource, &request);
+@@ -12075,8 +12105,8 @@ void drbd_process_rs_discards(struct drb
+ 		 * than DRBD_MAX_RS_DISCARD_SIZE, then allow merging up to a size of
+ 		 * DRBD_MAX_RS_DISCARD_SIZE.
+ 		 */
+-		align = max(DRBD_MAX_RS_DISCARD_SIZE, bdev_discard_granularity(
+-					device->ldev->backing_bdev)) >> SECTOR_SHIFT;
++		align = max(DRBD_MAX_RS_DISCARD_SIZE,
++			    (device->ldev->backing_bdev->bd_disk->queue->limits.discard_granularity ? : 512)) >> SECTOR_SHIFT;
+ 		put_ldev(device);
+ 	}
+ 
+@@ -12454,9 +12484,9 @@ static void cleanup_resync_leftovers(str
+ 	peer_device->rs_failed = 0;
+ 	D_ASSERT(peer_device, atomic_read(&peer_device->rs_pending_cnt) == 0);
+ 
+-	timer_delete_sync(&peer_device->resync_timer);
++	del_timer_sync(&peer_device->resync_timer);
+ 	resync_timer_fn(&peer_device->resync_timer);
+-	timer_delete_sync(&peer_device->start_resync_timer);
++	del_timer_sync(&peer_device->start_resync_timer);
+ }
+ 
+ static void free_waiting_resync_requests(struct drbd_connection *connection)
+@@ -12830,7 +12860,7 @@ static void cleanup_remote_state_change(
+ 		drbd_info(connection, "Aborting %s state change %u commit not possible\n",
+ 			  remote ? "remote" : "local", reply->tid);
+ 		if (remote) {
+-			timer_delete(&resource->twopc_timer);
++			del_timer(&resource->twopc_timer);
+ 			__clear_remote_state_change(resource);
+ 		} else {
+ 			enum alt_rv alt_rv = abort_local_transaction(connection, 0);
+@@ -13157,7 +13187,7 @@ static void conn_disconnect(struct drbd_
+ 	atomic_set(&connection->current_epoch->confirmed, 0);
+ 	connection->send.seen_any_write_yet = false;
+ 	connection->send.current_dagtag_sector =
+-		resource->dagtag_sector - ((BIO_MAX_VECS << PAGE_SHIFT) >> SECTOR_SHIFT) - 1;
++		resource->dagtag_sector - ((BIO_MAX_PAGES << PAGE_SHIFT) >> SECTOR_SHIFT) - 1;
+ 	connection->current_epoch->oldest_unconfirmed_peer_req = NULL;
+ 
+ 	/* Indicate that last_dagtag_sector may no longer be up-to-date. We
+@@ -13491,7 +13521,7 @@ int drbd_do_auth(struct drbd_connection
+ 		goto fail;
+ 	}
+ 
+-	peers_ch = kmalloc_obj(*peers_ch, GFP_NOIO);
++	peers_ch = kmalloc(sizeof(*peers_ch), GFP_NOIO);
+ 	if (!peers_ch) {
+ 		rv = -1;
+ 		goto fail;
+--- drbd_proc.c
++++ /tmp/cocci-output-868632-e03d1e-drbd_proc.c
+@@ -3,9 +3,11 @@
+  * Copyright (C) 2001, LINBIT HA-Solutions GmbH.
+  */
+ 
++#include "drbd_wrappers.h"
+ #include <linux/proc_fs.h>
+ #include <linux/seq_file.h>
+ #include <uapi/linux/drbd_genl.h>
++#define MSG_SPLICE_PAGES 0x8000000
+ #include "drbd_int.h"
+ #include "drbd_transport.h"
+ #include "drbd_legacy_84.h"
+--- drbd_nl_drbd2.c
++++ /tmp/cocci-output-868632-f87eb9-drbd_nl_drbd2.c
+@@ -31,11 +31,14 @@
+ 
+ #define pr_fmt(fmt)	KBUILD_MODNAME ": " fmt
+ 
++#include "drbd_wrappers.h"
+ #include <linux/slab.h>
+ #include <linux/drbd.h>
+ #include <linux/drbd2_nl_gen.h>
+ #include <net/genetlink.h>
++extern const struct nla_policy drbd_tla_nl_policy[];
+ #include <net/sock.h>
++#define MSG_SPLICE_PAGES 0x8000000
+ 
+ #include "drbd_int.h"
+ #include "drbd_nl.h"
+@@ -172,8 +175,12 @@ static int drbd2_get_address(const struc
+ 
+ static int drbd2_genl_multicast_events(struct sk_buff *skb)
+ {
+-	return genlmsg_multicast_allns(&drbd2_nl_family, skb, 0,
+-				       DRBD2_NLGRP_EVENTS);
++	int ret;
++	rcu_read_lock();
++	ret = genlmsg_multicast_allns(&drbd2_nl_family, skb, 0,
++				      DRBD2_NLGRP_EVENTS, GFP_ATOMIC);
++	rcu_read_unlock();
++	return ret;
+ }
+ 
+ /*
+@@ -1149,7 +1156,7 @@ static int drbd2_parse_context(struct dr
+  * the objects the command refers to. A failure here means post_doit is
+  * not called, so everything is cleaned up before returning.
+  */
+-int drbd2_pre_doit(const struct genl_split_ops *ops, struct sk_buff *skb,
++int drbd2_pre_doit(const struct genl_ops *ops, struct sk_buff *skb,
+ 		   struct genl_info *info)
+ {
+ 	const u8 cmd = info->genlhdr->cmd;
+@@ -1169,7 +1176,7 @@ int drbd2_pre_doit(const struct genl_spl
+ 		return -EPERM;
+ 	}
+ 
+-	dctx = kzalloc_obj(struct drbd2_ctx);
++	dctx = kzalloc(sizeof(struct drbd2_ctx), GFP_KERNEL);
+ 	if (!dctx)
+ 		return -ENOMEM;
+ 
+@@ -1183,7 +1190,7 @@ int drbd2_pre_doit(const struct genl_spl
+ 	 * Only the *-set commands accept set-defaults; genl sizes info->attrs
+ 	 * to the maxattr of the command, so do not index past it elsewhere.
+ 	 */
+-	adm_ctx->set_defaults = ops->maxattr >= DRBD2_A_SET_DEFAULTS &&
++	adm_ctx->set_defaults = DRBD_NLA_MAX >= DRBD2_A_SET_DEFAULTS &&
+ 				info->attrs[DRBD2_A_SET_DEFAULTS];
+ 	req->info = info;
+ 
+@@ -1226,7 +1233,7 @@ fail:
+  * frees the context. The reply is gone when the command failed with an
+  * ERR_* code; the errno and the extended ACK describe that instead.
+  */
+-void drbd2_post_doit(const struct genl_split_ops *ops, struct sk_buff *skb,
++void drbd2_post_doit(const struct genl_ops *ops, struct sk_buff *skb,
+ 		     struct genl_info *info)
+ {
+ 	struct drbd_adm_ctx *adm_ctx = info->user_ptr[0];
+@@ -1314,11 +1321,12 @@ static int drbd2_overlay_disk_conf(struc
+ 		err = -ENOMSG;
+ 
+ 	if (tb[DRBD2_A_DISK_CONF_BACKING_DEV])
+-		s->backing_dev_len = nla_strscpy(s->backing_dev,
++		s->backing_dev_len = nla_strlcpy(s->backing_dev,
+ 						 tb[DRBD2_A_DISK_CONF_BACKING_DEV],
+ 						 sizeof(s->backing_dev));
+ 	if (tb[DRBD2_A_DISK_CONF_META_DEV])
+-		s->meta_dev_len = nla_strscpy(s->meta_dev, tb[DRBD2_A_DISK_CONF_META_DEV],
++		s->meta_dev_len = nla_strlcpy(s->meta_dev,
++					      tb[DRBD2_A_DISK_CONF_META_DEV],
+ 					      sizeof(s->meta_dev));
+ 	if (tb[DRBD2_A_DISK_CONF_META_DEV_IDX])
+ 		s->meta_dev_idx = nla_get_s32(tb[DRBD2_A_DISK_CONF_META_DEV_IDX]);
+@@ -1373,7 +1381,8 @@ static int drbd2_overlay_res_opts(struct
+ 		err = -ENOMSG;
+ 
+ 	if (tb[DRBD2_A_RESOURCE_OPTS_CPU_MASK])
+-		s->cpu_mask_len = nla_strscpy(s->cpu_mask, tb[DRBD2_A_RESOURCE_OPTS_CPU_MASK],
++		s->cpu_mask_len = nla_strlcpy(s->cpu_mask,
++					      tb[DRBD2_A_RESOURCE_OPTS_CPU_MASK],
+ 					      sizeof(s->cpu_mask));
+ 	if (tb[DRBD2_A_RESOURCE_OPTS_ON_NO_DATA_ACCESSIBLE])
+ 		s->on_no_data = nla_get_u32(tb[DRBD2_A_RESOURCE_OPTS_ON_NO_DATA_ACCESSIBLE]);
+@@ -1423,23 +1432,24 @@ static int drbd2_overlay_net_conf(struct
+ 		return err;
+ 
+ 	if (tb[DRBD2_A_NET_CONF_SHARED_SECRET])
+-		s->shared_secret_len = nla_strscpy(s->shared_secret,
++		s->shared_secret_len = nla_strlcpy(s->shared_secret,
+ 						   tb[DRBD2_A_NET_CONF_SHARED_SECRET],
+ 						   sizeof(s->shared_secret));
+ 	if (tb[DRBD2_A_NET_CONF_CRAM_HMAC_ALG])
+-		s->cram_hmac_alg_len = nla_strscpy(s->cram_hmac_alg,
++		s->cram_hmac_alg_len = nla_strlcpy(s->cram_hmac_alg,
+ 						   tb[DRBD2_A_NET_CONF_CRAM_HMAC_ALG],
+ 						   sizeof(s->cram_hmac_alg));
+ 	if (tb[DRBD2_A_NET_CONF_INTEGRITY_ALG])
+-		s->integrity_alg_len = nla_strscpy(s->integrity_alg,
++		s->integrity_alg_len = nla_strlcpy(s->integrity_alg,
+ 						   tb[DRBD2_A_NET_CONF_INTEGRITY_ALG],
+ 						   sizeof(s->integrity_alg));
+ 	if (tb[DRBD2_A_NET_CONF_VERIFY_ALG])
+-		s->verify_alg_len = nla_strscpy(s->verify_alg,
++		s->verify_alg_len = nla_strlcpy(s->verify_alg,
+ 						tb[DRBD2_A_NET_CONF_VERIFY_ALG],
+ 						sizeof(s->verify_alg));
+ 	if (tb[DRBD2_A_NET_CONF_CSUMS_ALG])
+-		s->csums_alg_len = nla_strscpy(s->csums_alg, tb[DRBD2_A_NET_CONF_CSUMS_ALG],
++		s->csums_alg_len = nla_strlcpy(s->csums_alg,
++					       tb[DRBD2_A_NET_CONF_CSUMS_ALG],
+ 					       sizeof(s->csums_alg));
+ 	if (tb[DRBD2_A_NET_CONF_PROTOCOL])
+ 		s->wire_protocol = nla_get_u32(tb[DRBD2_A_NET_CONF_PROTOCOL]);
+@@ -1484,7 +1494,8 @@ static int drbd2_overlay_net_conf(struct
+ 	if (tb[DRBD2_A_NET_CONF_FENCING])
+ 		s->fencing_policy = nla_get_u32(tb[DRBD2_A_NET_CONF_FENCING]);
+ 	if (tb[DRBD2_A_NET_CONF_CONNECTION_NAME])
+-		s->name_len = nla_strscpy(s->name, tb[DRBD2_A_NET_CONF_CONNECTION_NAME],
++		s->name_len = nla_strlcpy(s->name,
++					  tb[DRBD2_A_NET_CONF_CONNECTION_NAME],
+ 					  sizeof(s->name));
+ 	if (tb[DRBD2_A_NET_CONF_CSUMS_AFTER_CRASH_ONLY])
+ 		s->csums_after_crash_only =
+@@ -1492,7 +1503,7 @@ static int drbd2_overlay_net_conf(struct
+ 	if (tb[DRBD2_A_NET_CONF_SOCK_CHECK_TIMEO])
+ 		s->sock_check_timeo = nla_get_u32(tb[DRBD2_A_NET_CONF_SOCK_CHECK_TIMEO]);
+ 	if (tb[DRBD2_A_NET_CONF_TRANSPORT_NAME])
+-		s->transport_name_len = nla_strscpy(s->transport_name,
++		s->transport_name_len = nla_strlcpy(s->transport_name,
+ 						    tb[DRBD2_A_NET_CONF_TRANSPORT_NAME],
+ 						    sizeof(s->transport_name));
+ 	if (tb[DRBD2_A_NET_CONF_MAX_BUFFERS])
+@@ -1765,7 +1776,7 @@ static int drbd2_overlay_rename_resource
+ 	if (!tb[DRBD2_A_RENAME_PARMS_NEW_NAME])
+ 		return -ENOMSG;
+ 
+-	s->new_resource_name_len = nla_strscpy(s->new_resource_name,
++	s->new_resource_name_len = nla_strlcpy(s->new_resource_name,
+ 					       tb[DRBD2_A_RENAME_PARMS_NEW_NAME],
+ 					       sizeof(s->new_resource_name));
+ 	return 0;
+--- drbd_nl_84.c
++++ /tmp/cocci-output-868632-ee2a4d-drbd_nl_84.c
+@@ -15,6 +15,7 @@
+ 
+ #define pr_fmt(fmt)	KBUILD_MODNAME ": " fmt
+ 
++#include "drbd_wrappers.h"
+ #include <linux/slab.h>
+ #include <linux/drbd.h>
+ #include <linux/drbd_limits.h>
+@@ -22,7 +23,9 @@
+ #include <linux/in6.h>
+ #include <linux/crc32c.h>
+ #include <net/genetlink.h>
++extern const struct nla_policy drbd_tla_nl_policy[];
+ #include <net/sock.h>
++#define MSG_SPLICE_PAGES 0x8000000
+ 
+ #include "drbd_int.h"
+ #include "drbd_nl.h"
+@@ -202,12 +205,6 @@ static struct genl_family drbd_nl_family
+ 	.hdrsize	= NLA_ALIGN(sizeof(struct drbd_genlmsghdr)),
+ 	.split_ops	= drbd_nl_ops,
+ 	.n_split_ops	= ARRAY_SIZE(drbd_nl_ops),
+-	/*
+-	 * Every v1 command predates the reserved-field/flags checks that
+-	 * genl applies from resv_start_op onward; matches mainline's
+-	 * drbd_nl_family.
+-	 */
+-	.resv_start_op	= DRBD_ADM_INITIAL_STATE_DONE + 1,
+ 	.mcgrps		= drbd_nl_mcgrps,
+ 	.n_mcgrps	= ARRAY_SIZE(drbd_nl_mcgrps),
+ 	.module		= THIS_MODULE,
+@@ -227,8 +224,12 @@ static atomic_t compat84_event_seq = ATO
+ 
+ static int compat84_genl_multicast_events(struct sk_buff *skb)
+ {
+-	return genlmsg_multicast_allns(&drbd_nl_family, skb, 0,
+-				       DRBD_NLGRP_EVENTS);
++	int ret;
++	rcu_read_lock();
++	ret = genlmsg_multicast_allns(&drbd_nl_family, skb, 0,
++				      DRBD_NLGRP_EVENTS, GFP_ATOMIC);
++	rcu_read_unlock();
++	return ret;
+ }
+ 
+ static void drbd_adm_send_reply(struct sk_buff *skb, struct genl_info *info)
+@@ -376,12 +377,12 @@ static const u16 drbd_tla_nested_max_84[
+ /* Strip DRBD_GENLA_F_MANDATORY from nested attrs before standard parsing.
+  * Reject unknown attrs that had the mandatory bit set.
+  */
+-static int compat84_check_mandatory(const struct genl_split_ops *ops,
++static int compat84_check_mandatory(const struct genl_ops *ops,
+ 				    struct genl_info *info)
+ {
+ 	int i;
+ 
+-	for (i = 0; i <= ops->maxattr && i < ARRAY_SIZE(drbd_tla_nested_max_84); i++) {
++	for (i = 0; i <= DRBD_NLA_MAX && i < ARRAY_SIZE(drbd_tla_nested_max_84); i++) {
+ 		struct nlattr *tla = info->attrs[i];
+ 		struct nlattr *nla;
+ 		int rem;
+@@ -505,10 +506,10 @@ static bool compat84_reject_native(struc
+  * objects the command refers to. Rejects unknown netlink versions with
+  * -EINVAL.
+  */
+-int drbd_pre_doit(const struct genl_split_ops *ops, struct sk_buff *skb,
++int drbd_pre_doit(const struct genl_ops *ops, struct sk_buff *skb,
+ 		  struct genl_info *info)
+ {
+-	struct drbd_genlmsghdr *d_in = genl_info_userhdr(info);
++	struct drbd_genlmsghdr *d_in = info->userhdr;
+ 	const u8 cmd = info->genlhdr->cmd;
+ 	struct drbd_adm_ctx *adm_ctx;
+ 	struct compat84_ctx *cctx;
+@@ -534,7 +535,7 @@ int drbd_pre_doit(const struct genl_spli
+ 	if (compat84_need_sys_admin(cmd) && !capable(CAP_SYS_ADMIN))
+ 		return -EPERM;
+ 
+-	cctx = kzalloc_obj(struct compat84_ctx);
++	cctx = kzalloc(sizeof(struct compat84_ctx), GFP_KERNEL);
+ 	if (!cctx)
+ 		return -ENOMEM;
+ 
+@@ -642,7 +643,7 @@ fail:
+  * Sends the reply, drops the references acquired while resolving, and
+  * frees the context.
+  */
+-void drbd_post_doit(const struct genl_split_ops *ops, struct sk_buff *skb,
++void drbd_post_doit(const struct genl_ops *ops, struct sk_buff *skb,
+ 		    struct genl_info *info)
+ {
+ 	struct drbd_adm_ctx *adm_ctx = info->user_ptr[0];
+@@ -2468,7 +2469,7 @@ static int compat84_state_info_to_skb(st
+ 	case SIB_HELPER_POST:
+ 		if (nla_put_u32(skb, DRBD_A_STATE_INFO_HELPER_EXIT_CODE, si->helper_exit_code))
+ 			goto nla_put_failure;
+-		fallthrough;
++		;/* fallthrough */
+ 	case SIB_HELPER_PRE:
+ 		if (nla_put_string(skb, DRBD_A_STATE_INFO_HELPER, si->helper))
+ 			goto nla_put_failure;
+--- drbd_nl_legacy.c
++++ /tmp/cocci-output-868632-92e417-drbd_nl_legacy.c
+@@ -14,9 +14,11 @@
+ 
+ #define pr_fmt(fmt)	KBUILD_MODNAME ": " fmt
+ 
++#include "drbd_wrappers.h"
+ #include <linux/slab.h>
+ #include <linux/drbd.h>
+ #include <net/genetlink.h>
++extern const struct nla_policy drbd_tla_nl_policy[];
+ #include <net/sock.h>
+ 
+ #include "drbd_int.h"
+@@ -25,6 +27,7 @@
+ 
+ #include <uapi/linux/drbd_genl.h>
+ #include <linux/drbd_nl_gen.h>
++#define MSG_SPLICE_PAGES 0x8000000
+ 
+ static const struct drbd_nl_dialect drbd_nl_legacy_dialect;
+ 
+@@ -60,32 +63,139 @@ static const struct genl_multicast_group
+ 	[DRBD_NLGRP_EVENTS] = { .name = "events", },
+ };
+ 
++const struct nla_policy drbd_tla_nl_policy[__DRBD_NLA_MAX] = {
++	[DRBD_NLA_CFG_REPLY] = {
++		.type = NLA_NESTED
++		},
++	[DRBD_NLA_CFG_CONTEXT] = {
++		.type = NLA_NESTED
++		},
++	[DRBD_NLA_DISK_CONF] = {
++		.type = NLA_NESTED
++		},
++	[DRBD_NLA_RESOURCE_OPTS] = {
++		.type = NLA_NESTED
++		},
++	[DRBD_NLA_NET_CONF] = {
++		.type = NLA_NESTED
++		},
++	[DRBD_NLA_SET_ROLE_PARMS] = {
++		.type = NLA_NESTED
++		},
++	[DRBD_NLA_RESIZE_PARMS] = {
++		.type = NLA_NESTED
++		},
++	[DRBD_NLA_START_OV_PARMS] = {
++		.type = NLA_NESTED
++		},
++	[DRBD_NLA_NEW_C_UUID_PARMS] = {
++		.type = NLA_NESTED
++		},
++	[DRBD_NLA_TIMEOUT_PARMS] = {
++		.type = NLA_NESTED
++		},
++	[DRBD_NLA_DISCONNECT_PARMS] = {
++		.type = NLA_NESTED
++		},
++	[DRBD_NLA_DETACH_PARMS] = {
++		.type = NLA_NESTED
++		},
++	[DRBD_NLA_DEVICE_CONF] = {
++		.type = NLA_NESTED
++		},
++	[DRBD_NLA_RESOURCE_INFO] = {
++		.type = NLA_NESTED
++		},
++	[DRBD_NLA_DEVICE_INFO] = {
++		.type = NLA_NESTED
++		},
++	[DRBD_NLA_CONNECTION_INFO] = {
++		.type = NLA_NESTED
++		},
++	[DRBD_NLA_PEER_DEVICE_INFO] = {
++		.type = NLA_NESTED
++		},
++	[DRBD_NLA_RESOURCE_STATISTICS] = {
++		.type = NLA_NESTED
++		},
++	[DRBD_NLA_DEVICE_STATISTICS] = {
++		.type = NLA_NESTED
++		},
++	[DRBD_NLA_CONNECTION_STATISTICS] = {
++		.type = NLA_NESTED
++		},
++	[DRBD_NLA_PEER_DEVICE_STATISTICS] = {
++		.type = NLA_NESTED
++		},
++	[DRBD_NLA_NOTIFICATION_HEADER] = {
++		.type = NLA_NESTED
++		},
++	[DRBD_NLA_HELPER] = {
++		.type = NLA_NESTED
++		},
++	[DRBD_NLA_INVALIDATE_PARMS] = {
++		.type = NLA_NESTED
++		},
++	[DRBD_NLA_FORGET_PEER_PARMS] = {
++		.type = NLA_NESTED
++		},
++	[DRBD_NLA_PEER_DEVICE_OPTS] = {
++		.type = NLA_NESTED
++		},
++	[DRBD_NLA_PATH_PARMS] = {
++		.type = NLA_NESTED
++		},
++	[DRBD_NLA_CONNECT_PARMS] = {
++		.type = NLA_NESTED
++		},
++	[DRBD_NLA_PATH_INFO] = {
++		.type = NLA_NESTED
++		},
++	[DRBD_NLA_RENAME_RESOURCE_PARMS] = {
++		.type = NLA_NESTED
++		},
++	[DRBD_NLA_RENAME_RESOURCE_INFO] = {
++		.type = NLA_NESTED
++		},
++	[DRBD_NLA_INVAL_PEER_PARAMS] = {
++		.type = NLA_NESTED
++		},
++	[DRBD_NLA_SUSPEND_IO_PARAMS] = {
++		.type = NLA_NESTED
++		},
++	[DRBD_NLA_CBT_START_PARMS] = {
++		.type = NLA_NESTED
++		},
++	[DRBD_NLA_CBT_INFO] = {
++		.type = NLA_NESTED
++		},
++};
++
+ static struct genl_family drbd_nl_family __ro_after_init = {
+ 	.name		= "drbd",
+ 	.version	= DRBD_FAMILY_VERSION,
+ 	.hdrsize	= NLA_ALIGN(sizeof(struct drbd_genlmsghdr)),
+ 	.ops		= drbd_nl_ops,
+ 	.n_ops		= ARRAY_SIZE(drbd_nl_ops),
+-	/*
+-	 * All our commands predate strict genetlink validation: the dump
+-	 * commands take a DRBD_NLA_CFG_CONTEXT filter which they parse
+-	 * themselves, so they carry no policy. Without this the kernel would
+-	 * substitute a reject-all policy for them and fail every filtered dump.
+-	 */
+-	.resv_start_op	= DRBD_ADM_GET_PATHS + 1,
+ 	.pre_doit	= drbd_pre_doit,
+ 	.post_doit	= drbd_post_doit,
+ 	.mcgrps		= drbd_nl_mcgrps,
+ 	.n_mcgrps	= ARRAY_SIZE(drbd_nl_mcgrps),
+ 	.parallel_ops	= true,
++	.maxattr = DRBD_NLA_MAX,
++	.policy = drbd_tla_nl_policy,
+ 	.module		= THIS_MODULE,
+ 	.netnsok	= true,
+ };
+ 
+ static int drbd_genl_multicast_events(struct sk_buff *skb)
+ {
+-	return genlmsg_multicast_allns(&drbd_nl_family, skb, 0,
+-				       DRBD_NLGRP_EVENTS);
++	int ret;
++	rcu_read_lock();
++	ret = genlmsg_multicast_allns(&drbd_nl_family, skb, 0,
++				      DRBD_NLGRP_EVENTS, GFP_ATOMIC);
++	rcu_read_unlock();
++	return ret;
+ }
+ 
+ static void drbd_adm_send_reply(struct sk_buff *skb, struct genl_info *info)
+@@ -232,12 +342,12 @@ static const u16 drbd_tla_nested_max[__D
+ /* Strip DRBD_GENLA_F_MANDATORY from nested attrs before standard parsing.
+  * Reject unknown attrs that had the mandatory bit set.
+  */
+-static int drbd_check_mandatory(const struct genl_split_ops *ops,
++static int drbd_check_mandatory(const struct genl_ops *ops,
+ 				struct genl_info *info)
+ {
+ 	int i;
+ 
+-	for (i = 0; i <= ops->maxattr && i < ARRAY_SIZE(drbd_tla_nested_max); i++) {
++	for (i = 0; i <= DRBD_NLA_MAX && i < ARRAY_SIZE(drbd_tla_nested_max); i++) {
+ 		struct nlattr *tla = info->attrs[i];
+ 		struct nlattr *nla;
+ 		int rem;
+@@ -262,10 +372,10 @@ static int drbd_check_mandatory(const st
+  * objects the command refers to. Rejects unknown netlink versions with
+  * -EINVAL.
+  */
+-int drbd_pre_doit(const struct genl_split_ops *ops,
++int drbd_pre_doit(const struct genl_ops *ops,
+ 			 struct sk_buff *skb, struct genl_info *info)
+ {
+-	struct drbd_genlmsghdr *d_in = genl_info_userhdr(info);
++	struct drbd_genlmsghdr *d_in = info->userhdr;
+ 	const u8 cmd = info->genlhdr->cmd;
+ 	struct drbd_adm_ctx *adm_ctx;
+ 	struct legacy_ctx *lctx;
+@@ -291,7 +401,7 @@ int drbd_pre_doit(const struct genl_spli
+ 	if (need_sys_admin(cmd) && !capable(CAP_SYS_ADMIN))
+ 		return -EPERM;
+ 
+-	lctx = kzalloc_obj(struct legacy_ctx);
++	lctx = kzalloc(sizeof(struct legacy_ctx), GFP_KERNEL);
+ 	if (!lctx)
+ 		return -ENOMEM;
+ 
+@@ -382,7 +492,7 @@ fail:
+  * Sends the reply, drops the references acquired while resolving, and
+  * frees the context.
+  */
+-void drbd_post_doit(const struct genl_split_ops *ops,
++void drbd_post_doit(const struct genl_ops *ops,
+ 			   struct sk_buff *skb, struct genl_info *info)
+ {
+ 	struct drbd_adm_ctx *adm_ctx = info->user_ptr[0];
+--- drbd_nl.c
++++ /tmp/cocci-output-868632-9473fe-drbd_nl.c
+@@ -8,6 +8,7 @@
+ 
+ #define pr_fmt(fmt)	KBUILD_MODNAME ": " fmt
+ 
++#include "drbd_wrappers.h"
+ #include <linux/module.h>
+ #include <linux/umh.h>
+ #include <linux/drbd.h>
+@@ -29,6 +30,7 @@
+ #include <linux/security.h>
+ #include <linux/netlink.h>
+ #include <net/net_namespace.h>
++#define MSG_SPLICE_PAGES 0x8000000
+ 
+ #include "drbd_meta_data.h"
+ #include "drbd_legacy_84.h"
+@@ -1499,7 +1501,8 @@ void drbd_set_my_capacity(struct drbd_de
+ {
+ 	char ppb[10];
+ 
+-	set_capacity_and_notify(device->vdisk, size);
++	set_capacity(device->vdisk, size);
++	revalidate_disk(device->vdisk);
+ 
+ 	drbd_info(device, "size = %s (%llu KB)\n",
+ 		ppsize(ppb, size>>1), (unsigned long long)size>>1);
+@@ -1583,7 +1586,7 @@ drbd_determine_dev_size(struct drbd_devi
+ 	 * Clear the timer, to avoid scary "timer expired!" messages,
+ 	 * "Superblock" is written out at least twice below, anyways.
+ 	 */
+-	timer_delete(&device->md_sync_timer);
++	del_timer(&device->md_sync_timer);
+ 
+ 	if (rs) {
+ 		/* rs is non NULL if we should change the AL layout only */
+@@ -2037,7 +2040,7 @@ static unsigned int drbd_max_discard_sec
+ static bool drbd_discard_supported(struct drbd_device *device,
+ 		struct drbd_backing_dev *bdev)
+ {
+-	if (bdev && !bdev_max_discard_sectors(bdev->backing_bdev))
++	if (bdev && !bdev_get_queue(bdev->backing_bdev)->limits.max_discard_sectors)
+ 		return false;
+ 
+ 	if (!(common_connection_features(device->resource) & DRBD_FF_TRIM)) {
+@@ -2061,7 +2064,6 @@ static void get_common_queue_limits(stru
+ 	common_limits->physical_block_size = device->device_conf.block_size;
+ 	common_limits->logical_block_size = device->device_conf.block_size;
+ 	common_limits->io_min = device->device_conf.block_size;
+-	common_limits->max_hw_zone_append_sectors = 0;
+ 
+ 	rcu_read_lock();
+ 	for_each_peer_device_rcu(peer_device, device) {
+@@ -2081,13 +2083,25 @@ static void get_common_queue_limits(stru
+ 	rcu_read_unlock();
+ }
+ 
++static void fixup_discard_if_not_supported(struct request_queue *q)
++{
++	/* To avoid confusion, if this queue does not support discard, clear
++	 * max_discard_sectors, which is what lsblk -D reports to the user.
++	 * Older kernels got this wrong in "stack limits".
++	 * */
++	if (!blk_queue_discard(q)) {
++		blk_queue_max_discard_sectors(q, 0);
++		q->limits.discard_granularity = 0;
++	}
++}
++
+ void drbd_reconsider_queue_parameters(struct drbd_device *device, struct drbd_backing_dev *bdev)
+ {
+ 	struct request_queue * const q = device->rq_queue;
+ 	struct queue_limits lim;
+ 	struct request_queue *b = NULL;
+ 
+-	lim = queue_limits_start_update(q);
++	lim = q->limits;
+ 	get_common_queue_limits(&lim, device);
+ 
+ 	/*
+@@ -2104,36 +2118,25 @@ void drbd_reconsider_queue_parameters(st
+ 		if (drbd_discard_supported(device, bdev)) {
+ 			lim.discard_granularity = 512;
+ 			lim.max_hw_discard_sectors = drbd_max_discard_sectors(device->resource);
++			blk_queue_flag_set(QUEUE_FLAG_DISCARD, q);
+ 		} else {
+ 			lim.discard_granularity = 0;
+ 			lim.max_hw_discard_sectors = 0;
++			blk_queue_flag_clear(QUEUE_FLAG_DISCARD, q);
+ 		}
+ 	} else if (device->device_conf.discard_granularity) {
+ 		lim.discard_granularity = device->device_conf.discard_granularity;
+ 		lim.max_hw_discard_sectors = drbd_max_discard_sectors(device->resource);
++		blk_queue_flag_set(QUEUE_FLAG_DISCARD, q);
+ 	} else {
+ 		lim.discard_granularity = 0;
+ 		lim.max_hw_discard_sectors = 0;
++		blk_queue_flag_clear(QUEUE_FLAG_DISCARD, q);
+ 	}
+ 
+ 	if (bdev) {
+ 		b = bdev->backing_bdev->bd_disk->queue;
+ 		blk_stack_limits(&lim, &b->limits, 0);
+-		/*
+-		 * blk_set_stacking_limits() cleared the features, and
+-		 * blk_stack_limits() may or may not have inherited
+-		 * BLK_FEAT_STABLE_WRITES from the backing device.
+-		 *
+-		 * DRBD always requires stable writes because:
+-		 * 1. The same bio data is read for both local disk I/O and
+-		 *    network transmission. If the page changes mid-flight,
+-		 *    the local and remote copies could diverge.
+-		 * 2. When data integrity is enabled, DRBD calculates a
+-		 *    checksum before sending the data. If the page changes
+-		 *    between checksum calculation and transmission, the
+-		 *    receiver will detect a checksum mismatch.
+-		 */
+-		lim.features |= BLK_FEAT_STABLE_WRITES;
+ 
+ 		/*
+ 		 * blk_stack_limits() uses max() for discard_granularity and
+@@ -2146,8 +2149,6 @@ void drbd_reconsider_queue_parameters(st
+ 			lim.max_hw_discard_sectors = 0;
+ 		}
+ 	} else {
+-		lim.features = BLK_FEAT_WRITE_CACHE | BLK_FEAT_FUA |
+-			       BLK_FEAT_ROTATIONAL | BLK_FEAT_STABLE_WRITES;
+ 	}
+ 
+ 	/*
+@@ -2159,7 +2160,6 @@ void drbd_reconsider_queue_parameters(st
+ 		lim.max_write_zeroes_sectors = DRBD_MAX_BBIO_SECTORS;
+ 	else
+ 		lim.max_write_zeroes_sectors = 0;
+-	lim.max_hw_wzeroes_unmap_sectors = 0;
+ 
+ 	if ((lim.discard_granularity >> SECTOR_SHIFT) >
+ 	    lim.max_hw_discard_sectors) {
+@@ -2172,8 +2172,20 @@ void drbd_reconsider_queue_parameters(st
+ 		lim.max_hw_discard_sectors = 0;
+ 	}
+ 
+-	if (queue_limits_commit_update(q, &lim))
+-		drbd_err(device, "setting new queue limits failed\n");
++	q->limits = lim;
++	blk_queue_max_hw_sectors(q, lim.max_hw_sectors);
++	blk_queue_max_write_same_sectors(q, 0);
++	blk_queue_max_discard_sectors(q, lim.max_hw_discard_sectors);
++	if (bdev) {
++		if (q->backing_dev_info->ra_pages != b->backing_dev_info->ra_pages) {
++			drbd_info(device,
++				  "Adjusting my ra_pages to backing device's (%lu -> %lu)\n",
++				  q->backing_dev_info->ra_pages,
++				  b->backing_dev_info->ra_pages);
++			q->backing_dev_info->ra_pages = b->backing_dev_info->ra_pages;
++		}
++	}
++	fixup_discard_if_not_supported(q);
+ }
+ 
+ /* Make sure IO is suspended before calling this function(). */
+@@ -2259,7 +2271,7 @@ static void sanitize_disk_conf(struct dr
+ 	if (disk_conf->al_extents > drbd_al_extents_max(nbc))
+ 		disk_conf->al_extents = drbd_al_extents_max(nbc);
+ 
+-	if (!bdev_max_discard_sectors(bdev)) {
++	if (!bdev_get_queue(bdev)->limits.max_discard_sectors) {
+ 		if (disk_conf->rs_discard_granularity) {
+ 			disk_conf->rs_discard_granularity = 0; /* disable feature */
+ 			drbd_info(device, "rs_discard_granularity feature disabled\n");
+@@ -2277,8 +2289,8 @@ static void sanitize_disk_conf(struct dr
+ 	if (disk_conf->rs_discard_granularity) {
+ 		unsigned int new_discard_granularity =
+ 			disk_conf->rs_discard_granularity;
+-		unsigned int discard_sectors = bdev_max_discard_sectors(bdev);
+-		unsigned int discard_granularity = bdev_discard_granularity(bdev);
++		unsigned int discard_sectors = bdev_get_queue(bdev)->limits.max_discard_sectors;
++		unsigned int discard_granularity = (bdev->bd_disk->queue->limits.discard_granularity ? : 512);
+ 
+ 		/* should be at least the discard_granularity of the bdev,
+ 		 * and preferably a multiple (or the backend won't be able to
+@@ -2458,7 +2470,7 @@ int drbd_adm_disk_opts(struct drbd_adm_c
+ 		goto out;
+ 	}
+ 
+-	new_disk_conf = kmalloc_obj(struct drbd_disk_conf);
++	new_disk_conf = kmalloc(sizeof(struct drbd_disk_conf), GFP_KERNEL);
+ 	if (!new_disk_conf) {
+ 		retcode = ERR_NOMEM;
+ 		goto fail;
+@@ -2571,7 +2583,8 @@ int drbd_adm_disk_opts(struct drbd_adm_c
+ 			drbd_send_sync_param(peer_device);
+ 	}
+ 
+-	kvfree_rcu_mightsleep(old_disk_conf);
++	synchronize_rcu();
++	kfree(old_disk_conf);
+ 	mod_timer(&device->request_timer, jiffies + HZ);
+ 	goto success;
+ 
+@@ -2824,13 +2837,13 @@ bool want_bitmap(struct drbd_peer_device
+ }
+ 
+ static void close_backing_dev(struct drbd_device *device,
+-		struct file *bdev_file, bool do_bd_unlink)
++		struct block_device *bdev, bool do_bd_unlink)
+ {
+-	if (!bdev_file)
++	if (!bdev)
+ 		return;
+ 	if (do_bd_unlink)
+-		bd_unlink_disk_holder(file_bdev(bdev_file), device->vdisk);
+-	fput(bdev_file);
++		bd_unlink_disk_holder(bdev, device->vdisk);
++	blkdev_put(bdev, FMODE_READ | FMODE_WRITE | FMODE_EXCL);
+ }
+ 
+ void drbd_backing_dev_free(struct drbd_device *device, struct drbd_backing_dev *ldev)
+@@ -2841,31 +2854,31 @@ void drbd_backing_dev_free(struct drbd_d
+ 	drbd_dax_close(ldev);
+ 
+ 	close_backing_dev(device,
+-			  ldev->f_md_bdev,
++			  ldev->md_bdev,
+ 			  ldev->md_bdev != ldev->backing_bdev);
+-	close_backing_dev(device, ldev->backing_bdev_file, true);
++	close_backing_dev(device, ldev->backing_bdev, true);
+ 
+ 	kfree(ldev->disk_conf);
+ 	kfree(ldev);
+ }
+ 
+-static struct file *open_backing_dev(struct drbd_device *device,
++static struct block_device *open_backing_dev(struct drbd_device *device,
+ 		const char *bdev_path, void *claim_ptr)
+ {
+-	struct file *file = bdev_file_open_by_path(bdev_path,
+-				  BLK_OPEN_READ | BLK_OPEN_WRITE,
+-				  claim_ptr, NULL);
+-	if (IS_ERR(file)) {
++	struct block_device *bdev = blkdev_get_by_path(bdev_path,
++				  FMODE_READ | FMODE_WRITE | FMODE_EXCL,
++				  claim_ptr);
++	if (IS_ERR(bdev)) {
+ 		drbd_err(device, "open(\"%s\") failed with %ld\n",
+-				bdev_path, PTR_ERR(file));
++				bdev_path, PTR_ERR(bdev));
+ 	}
+-	return file;
++	return bdev;
+ }
+ 
+ static int link_backing_dev(struct drbd_device *device,
+-		const char *bdev_path, struct file *file)
++		const char *bdev_path, struct block_device *bdev)
+ {
+-	int err = bd_link_disk_holder(file_bdev(file), device->vdisk);
++	int err = bd_link_disk_holder(bdev, device->vdisk);
+ 
+ 	if (err) {
+ 		drbd_err(device, "bd_link_disk_holder(\"%s\", ...) failed with %d\n",
+@@ -2878,22 +2891,21 @@ static int open_backing_devices(struct d
+ 		struct drbd_disk_conf *new_disk_conf,
+ 		struct drbd_backing_dev *nbc)
+ {
+-	struct file *file;
++	struct block_device *bdev;
+ 	void *meta_claim_ptr;
+ 	int err;
+ 
+-	file = open_backing_dev(device, new_disk_conf->backing_dev, device);
+-	if (IS_ERR(file))
++	bdev = open_backing_dev(device, new_disk_conf->backing_dev, device);
++	if (IS_ERR(bdev))
+ 		return ERR_OPEN_DISK;
+ 
+-	err = link_backing_dev(device, new_disk_conf->backing_dev, file);
++	err = link_backing_dev(device, new_disk_conf->backing_dev, bdev);
+ 	if (err) {
+ 		/* close without unlinking; otherwise error path will try to unlink */
+-		close_backing_dev(device, file, false);
++		close_backing_dev(device, bdev, false);
+ 		return ERR_OPEN_DISK;
+ 	}
+-	nbc->backing_bdev = file_bdev(file);
+-	nbc->backing_bdev_file = file;
++	nbc->backing_bdev = bdev;
+ 
+ 	/* meta_claim_ptr: device, if claimed exclusively; shared drbd_m_holder,
+ 	 * if potentially shared with other drbd minors
+@@ -2908,23 +2920,23 @@ static int open_backing_devices(struct d
+ 	 * should check it for you already; but if you don't, or
+ 	 * someone fooled it, we need to double check here)
+ 	 */
+-	file = open_backing_dev(device, new_disk_conf->meta_dev, meta_claim_ptr);
+-	if (IS_ERR(file))
++	bdev = open_backing_dev(device, new_disk_conf->meta_dev, meta_claim_ptr);
++	if (IS_ERR(bdev))
+ 		return ERR_OPEN_MD_DISK;
+ 
+ 	/* avoid double bd_claim_by_disk() for the same (source,target) tuple,
+ 	 * as would happen with internal metadata. */
+-	if (file_bdev(file) != nbc->backing_bdev) {
+-		err = link_backing_dev(device, new_disk_conf->meta_dev, file);
++	if (bdev != nbc->backing_bdev) {
++		err = link_backing_dev(device, new_disk_conf->meta_dev,
++				       bdev);
+ 		if (err) {
+ 			/* close without unlinking; otherwise error path will try to unlink */
+-			close_backing_dev(device, file, false);
++			close_backing_dev(device, bdev, false);
+ 			return ERR_OPEN_MD_DISK;
+ 		}
+ 	}
+ 
+-	nbc->md_bdev = file_bdev(file);
+-	nbc->f_md_bdev = file;
++	nbc->md_bdev = bdev;
+ 	return NO_ERROR;
+ }
+ 
+@@ -3476,14 +3488,14 @@ int drbd_adm_attach(struct drbd_adm_ctx
+ 	}
+ 
+ 	/* allocation not in the IO path, drbdsetup context */
+-	nbc = kzalloc_obj(struct drbd_backing_dev);
++	nbc = kzalloc(sizeof(struct drbd_backing_dev), GFP_KERNEL);
+ 	if (!nbc) {
+ 		retcode = ERR_NOMEM;
+ 		goto fail;
+ 	}
+ 	spin_lock_init(&nbc->md.uuid_lock);
+ 
+-	new_disk_conf = kzalloc_obj(struct drbd_disk_conf);
++	new_disk_conf = kzalloc(sizeof(struct drbd_disk_conf), GFP_KERNEL);
+ 	if (!new_disk_conf) {
+ 		retcode = ERR_NOMEM;
+ 		goto fail;
+@@ -4412,7 +4424,7 @@ int drbd_adm_net_opts(struct drbd_adm_ct
+ 		goto out_no_adm_mutex;
+ 	}
+ 
+-	new_net_conf = kzalloc_obj(struct drbd_net_conf);
++	new_net_conf = kzalloc(sizeof(struct drbd_net_conf), GFP_KERNEL);
+ 	if (!new_net_conf) {
+ 		retcode = ERR_NOMEM;
+ 		goto out;
+@@ -4515,7 +4527,8 @@ int drbd_adm_net_opts(struct drbd_adm_ct
+ 
+ 	mutex_unlock(&connection->mutex[DATA_STREAM]);
+ 	mutex_unlock(&connection->resource->conf_update);
+-	kvfree_rcu_mightsleep(old_net_conf);
++	synchronize_rcu();
++	kfree(old_net_conf);
+ 
+ 	if (connection->cstate[NOW] >= C_CONNECTED) {
+ 		struct drbd_peer_device *peer_device;
+@@ -4583,7 +4596,8 @@ int drbd_adm_peer_device_opts(struct drb
+ 	}
+ 	mutex_lock(&adm_ctx->resource->conf_update);
+ 
+-	new_peer_device_conf = kzalloc_obj(struct drbd_peer_device_conf);
++	new_peer_device_conf = kzalloc(sizeof(struct drbd_peer_device_conf),
++				       GFP_KERNEL);
+ 	if (!new_peer_device_conf)
+ 		goto fail;
+ 
+@@ -4660,7 +4674,8 @@ int drbd_adm_peer_device_opts(struct drb
+ 
+ 	rcu_assign_pointer(peer_device->conf, new_peer_device_conf);
+ 
+-	kvfree_rcu_mightsleep(old_peer_device_conf);
++	synchronize_rcu();
++	kfree(old_peer_device_conf);
+ 	kfree(old_plan);
+ 
+ 	/* No need to call drbd_send_sync_param() here. The values in
+@@ -4688,7 +4703,7 @@ int drbd_create_peer_device_default_conf
+ 	struct drbd_peer_device_conf *conf;
+ 	int err;
+ 
+-	conf = kzalloc_obj(*conf);
++	conf = kzalloc(sizeof(*conf), GFP_KERNEL);
+ 	if (!conf)
+ 		return -ENOMEM;
+ 
+@@ -4894,7 +4909,7 @@ static int adm_new_connection(struct drb
+ 	int pre_110_node_id = -1, pre_110_pro = 0;
+ 
+ 	/* allocation not in the IO path, drbdsetup / netlink process context */
+-	new_net_conf = kzalloc_obj(*new_net_conf);
++	new_net_conf = kzalloc(sizeof(*new_net_conf), GFP_KERNEL);
+ 	if (!new_net_conf)
+ 		return ERR_NOMEM;
+ 
+@@ -5750,7 +5765,7 @@ sector_t drbd_local_max_size(struct drbd
+ 	struct drbd_backing_dev *tmp_bdev;
+ 	sector_t s;
+ 
+-	tmp_bdev = kmalloc_obj(struct drbd_backing_dev, GFP_ATOMIC);
++	tmp_bdev = kmalloc(sizeof(struct drbd_backing_dev), GFP_ATOMIC);
+ 	if (!tmp_bdev)
+ 		return 0;
+ 
+@@ -5965,7 +5980,8 @@ int drbd_adm_resize(struct drbd_adm_ctx
+ 	u_size = rcu_dereference(device->ldev->disk_conf)->disk_size;
+ 	rcu_read_unlock();
+ 	if (u_size != (sector_t)rs.resize_size) {
+-		new_disk_conf = kmalloc_obj(struct drbd_disk_conf);
++		new_disk_conf = kmalloc(sizeof(struct drbd_disk_conf),
++					GFP_KERNEL);
+ 		if (!new_disk_conf) {
+ 			retcode = ERR_NOMEM;
+ 			goto fail_ldev;
+@@ -6004,7 +6020,8 @@ int drbd_adm_resize(struct drbd_adm_ctx
+ 		new_disk_conf->disk_size = (sector_t)rs.resize_size;
+ 		rcu_assign_pointer(device->ldev->disk_conf, new_disk_conf);
+ 		mutex_unlock(&device->resource->conf_update);
+-		kvfree_rcu_mightsleep(old_disk_conf);
++		synchronize_rcu();
++		kfree(old_disk_conf);
+ 		new_disk_conf = NULL;
+ 	}
+ 
+@@ -6499,9 +6516,16 @@ int drbd_adm_suspend_io(struct drbd_adm_
+ 
+ 	idr_for_each_entry(&resource->devices, device, vnr)
+ 		if (params.bdev_freeze && !test_bit(BDEV_FROZEN, &device->flags)) {
+-			err = bdev_freeze(device->vdisk->part0);
+-			if (err)
++			struct block_device *bdev = bdget_disk(device->vdisk,
++							       0);
++			if (bdev)
++				device->frozen_super_block = freeze_bdev(bdev);
++			bdput(bdev);
++			if (IS_ERR(device->frozen_super_block)) {
++				err = PTR_ERR(device->frozen_super_block);
++				device->frozen_super_block = NULL;
+ 				goto out_thaw;
++			}
+ 
+ 			set_bit(BDEV_FROZEN, &device->flags);
+ 		}
+@@ -6529,8 +6553,15 @@ out:
+ 	return 0;
+ out_thaw:
+ 	idr_for_each_entry(&resource->devices, device, vnr)
+-		if (test_and_clear_bit(BDEV_FROZEN, &device->flags))
+-			bdev_thaw(device->vdisk->part0);
++		if (test_and_clear_bit(BDEV_FROZEN, &device->flags)) {
++			struct block_device *bdev = bdget_disk(device->vdisk,
++							       0);
++			if (bdev) {
++				thaw_bdev(bdev, device->frozen_super_block);
++				device->frozen_super_block = NULL;
++			}
++			bdput(bdev);
++		}
+ 
+ 	mutex_unlock(&resource->adm_mutex);
+ 	adm_ctx->result = retcode;
+@@ -6572,8 +6603,15 @@ int drbd_adm_resume_io(struct drbd_adm_c
+ 	drbd_resume_io(device);
+ 
+ 	idr_for_each_entry(&resource->devices, device, vnr)
+-		if (test_and_clear_bit(BDEV_FROZEN, &device->flags))
+-			bdev_thaw(device->vdisk->part0);
++		if (test_and_clear_bit(BDEV_FROZEN, &device->flags)) {
++			struct block_device *bdev = bdget_disk(device->vdisk,
++							       0);
++			if (bdev) {
++				thaw_bdev(bdev, device->frozen_super_block);
++				device->frozen_super_block = NULL;
++			}
++			bdput(bdev);
++		}
+ 
+ 	mutex_unlock(&adm_ctx->resource->adm_mutex);
+  out:
+@@ -7029,7 +7067,8 @@ void device_to_statistics(struct drbd_de
+ 		/* originally, this used the bdi congestion framework,
+ 		 * but that was removed in linux 5.18.
+ 		 * so just never report the lower device as congested. */
+-		s->dev_lower_blocked = false;
++		s->dev_lower_blocked = bdi_congested(device->ldev->backing_bdev->bd_disk->queue->backing_dev_info,
++						     (1 << WB_async_congested) | (1 << WB_sync_congested));
+ 		put_ldev(device);
+ 	}
+ 	s->dev_size = get_capacity(device->vdisk);
+@@ -8165,8 +8204,8 @@ static int adm_del_resource(struct drbd_
+ 		kref_debug_put(&resource->kref_debug, 11);
+ 		kref_put(&resource->kref, drbd_destroy_resource);
+ 	}
+-	timer_shutdown_sync(&resource->twopc_timer);
+-	timer_shutdown_sync(&resource->peer_ack_timer);
++	del_timer_sync(&resource->twopc_timer);
++	del_timer_sync(&resource->peer_ack_timer);
+ 	call_rcu(&resource->rcu, drbd_reclaim_resource);
+ 
+ 	mutex_lock(&notification_mutex);
+@@ -8755,7 +8794,8 @@ int drbd_adm_rename_resource(struct drbd
+ 	}
+ 	old_res_name = resource->name;
+ 	resource->name = new_res_name;
+-	kvfree_rcu_mightsleep(old_res_name);
++	synchronize_rcu();
++	kfree(old_res_name);
+ 
+ 	drbd_debugfs_resource_rename(resource, new_res_name);
+ 
+--- drbd_main.c
++++ /tmp/cocci-output-868632-16a36f-drbd_main.c
+@@ -8,6 +8,7 @@
+ 
+ #define pr_fmt(fmt)	KBUILD_MODNAME ": " fmt
+ 
++#include "drbd_wrappers.h"
+ #include <linux/module.h>
+ #include <linux/jiffies.h>
+ #include <linux/drbd.h>
+@@ -43,9 +44,10 @@
+ #include "drbd_meta_data.h"
+ #include "drbd_legacy_84.h"
+ #include "drbd_dax_pmem.h"
++#include <linux/vermagic.h>
+ 
+-static int drbd_open(struct gendisk *gd, blk_mode_t mode);
+-static void drbd_release(struct gendisk *gd);
++static int drbd_open(struct block_device *bdev, fmode_t mode);
++static void drbd_release(struct gendisk *gd, fmode_t mode);
+ static void md_sync_timer_fn(struct timer_list *t);
+ static int w_bitmap_io(struct drbd_work *w, int unused);
+ static int flush_send_buffer(struct drbd_connection *connection, enum drbd_stream drbd_stream);
+@@ -65,6 +67,7 @@ MODULE_ALIAS_BLOCKDEV_MAJOR(DRBD_MAJOR);
+ MODULE_SOFTDEP("post: handshake");
+ 
+ #include <linux/moduleparam.h>
++#define MSG_SPLICE_PAGES 0x8000000
+ 
+ #ifdef CONFIG_DRBD_FAULT_INJECTION
+ int drbd_enable_faults;
+@@ -182,7 +185,6 @@ struct bio_set drbd_peer_bio_set;
+ 
+ static const struct block_device_operations drbd_ops = {
+ 	.owner		= THIS_MODULE,
+-	.submit_bio	= drbd_submit_bio,
+ 	.open		= drbd_open,
+ 	.release	= drbd_release,
+ };
+@@ -684,7 +686,7 @@ int drbd_thread_start(struct drbd_thread
+ 			drbd_info(connection, "Restarting %s thread\n", thi->name);
+ 		else
+ 			drbd_info(resource, "Restarting %s thread\n", thi->name);
+-		fallthrough;
++		;/* fallthrough */
+ 	case RUNNING:
+ 	case RESTARTING:
+ 	default:
+@@ -1339,9 +1341,9 @@ int drbd_send_sync_param(struct drbd_pee
+ 	}
+ 
+ 	if (apv >= 88)
+-		strscpy(p->verify_alg, nc->verify_alg);
++		strscpy(p->verify_alg, nc->verify_alg, sizeof(p->verify_alg));
+ 	if (apv >= 89)
+-		strscpy(p->csums_alg, nc->csums_alg);
++		strscpy(p->csums_alg, nc->csums_alg, sizeof(p->csums_alg));
+ 	rcu_read_unlock();
+ 
+ 	err = drbd_send_command(peer_device, cmd, DATA_STREAM);
+@@ -1728,7 +1730,7 @@ int drbd_send_sizes(struct drbd_peer_dev
+ 			cpu_to_be32(bdev_alignment_offset(bdev));
+ 		p->qlim->io_min = cpu_to_be32(bdev_io_min(bdev));
+ 		p->qlim->io_opt = cpu_to_be32(bdev_io_opt(bdev));
+-		p->qlim->discard_enabled = !!bdev_max_discard_sectors(bdev);
++		p->qlim->discard_enabled = !!bdev_get_queue(bdev)->limits.max_discard_sectors;
+ 		p->qlim->write_same_capable = 0;
+ 		if (connection->agreed_features & DRBD_FF_BM_BLOCK_SHIFT)
+ 			p->qlim->bm_block_shift_minus_12 =
+@@ -2523,7 +2525,7 @@ drbd_send_bio(struct drbd_peer_device *p
+ 		bio_for_each_segment(bvec, bio, iter) {
+ 			struct page *page = bvec.bv_page;
+ 
+-			if (!sendpage_ok(page)) {
++			if ((PageSlab(page) || page_count(page) < 1)) {
+ 				msg_flags &= ~MSG_SPLICE_PAGES;
+ 				break;
+ 			}
+@@ -2582,7 +2584,7 @@ int drbd_send_dblock(struct drbd_peer_de
+ 	int digest_size = 0;
+ 	int err;
+ 	const unsigned int s = req->net_rq_state[peer_device->node_id];
+-	const enum req_op op = bio_op(req->master_bio);
++	const unsigned int op = bio_op(req->master_bio);
+ 
+ 	if (op == REQ_OP_DISCARD || op == REQ_OP_WRITE_ZEROES) {
+ 		trim = drbd_prepare_command(peer_device, sizeof(*trim), DATA_STREAM);
+@@ -2900,7 +2902,7 @@ enum ioc_rv {
+  * If we are already Primary, or already have an open count != 0,
+  * we don't need to wait, it won't change anything.
+  */
+-static enum ioc_rv inc_open_count(struct drbd_device *device, blk_mode_t mode)
++static enum ioc_rv inc_open_count(struct drbd_device *device, fmode_t mode)
+ {
+ 	struct drbd_resource *resource = device->resource;
+ 	enum ioc_rv r;
+@@ -2913,15 +2915,15 @@ static enum ioc_rv inc_open_count(struct
+ 		r = IOC_ABORT;
+ 	else if (resource->remote_state_change &&
+ 		resource->role[NOW] != R_PRIMARY &&
+-		(device->open_cnt == 0 || mode & BLK_OPEN_WRITE)) {
+-		if (mode & BLK_OPEN_NDELAY)
++		(device->open_cnt == 0 || mode & FMODE_WRITE)) {
++		if (mode & FMODE_NDELAY)
+ 			r = IOC_ABORT;
+ 		else
+ 			r = IOC_SLEEP;
+ 	} else {
+ 		r = IOC_OK;
+ 		device->open_cnt++;
+-		if (mode & BLK_OPEN_WRITE)
++		if (mode & FMODE_WRITE)
+ 			device->writable = true;
+ 	}
+ 	read_unlock_irq(&resource->state_rwlock);
+@@ -2975,7 +2977,7 @@ static void add_opener(struct drbd_devic
+ 		resource->auto_promoted_by.opened = now;
+ 		get_task_comm(resource->auto_promoted_by.comm, current);
+ 	}
+-	opener = kmalloc_obj(*opener, GFP_NOIO);
++	opener = kmalloc(sizeof(*opener), GFP_NOIO);
+ 	if (!opener)
+ 		return;
+ 	get_task_comm(opener->comm, current);
+@@ -2996,9 +2998,9 @@ out:
+ 	spin_unlock(&device->openers_lock);
+ }
+ 
+-static int drbd_open(struct gendisk *gd, blk_mode_t mode)
++static int drbd_open(struct block_device *bdev, fmode_t mode)
+ {
+-	struct drbd_device *device = gd->private_data;
++	struct drbd_device *device = bdev->bd_disk->private_data;
+ 	struct drbd_resource *resource = device->resource;
+ 	long timeout = resource->res_opts.auto_promote_timeout * HZ / 10;
+ 	enum drbd_state_rv rv = SS_UNKNOWN_ERROR;
+@@ -3007,7 +3009,7 @@ static int drbd_open(struct gendisk *gd,
+ 	int err = 0;
+ 
+ 	/* Fail read-only open from systemd-udev (version <= 238) */
+-	if (!(mode & BLK_OPEN_WRITE) && !drbd_allow_oos) {
++	if (!(mode & FMODE_WRITE) && !drbd_allow_oos) {
+ 		char comm[TASK_COMM_LEN];
+ 
+ 		get_task_comm(comm, current);
+@@ -3017,12 +3019,24 @@ static int drbd_open(struct gendisk *gd,
+ 
+ 	/* Fail read-write open early,
+ 	 * in case someone explicitly set us read-only (blockdev --setro) */
+-	if (bdev_read_only(gd->part0) && (mode & BLK_OPEN_WRITE))
++	if (bdev_read_only(bdev) && (mode & FMODE_WRITE))
+ 		return -EACCES;
+ 
+ 	if (resource->fail_io[NOW])
+ 		return -ENOTRECOVERABLE;
+ 
++	/*
++	 * Older kernels sometimes fail to clear TIF_SIGPENDING when returning
++	 * from drbd_open() with -ERESTARTSYS. The kernel calls into drbd_open()
++	 * with TIF_SIGPENDING still set. recalc_sigpending() clears
++	 * TIF_SIGPENDING if it is no longer accurate.
++	 */
++	if (signal_pending(current)) {
++		spin_lock_irq(&current->sighand->siglock);
++		recalc_sigpending();
++		spin_unlock_irq(&current->sighand->siglock);
++	}
++
+ 	kref_get(&device->kref);
+ 	kref_debug_get(&device->kref_debug, 3);
+ 
+@@ -3046,14 +3060,15 @@ static int drbd_open(struct gendisk *gd,
+ 		   This avoids split brain when the drbd volume gets opened
+ 		   temporarily by udev while it scans for PV signatures. */
+ 
+-		if (mode & BLK_OPEN_WRITE) {
++		if (mode & FMODE_WRITE) {
+ 			if (resource->role[NOW] == R_SECONDARY) {
+-				rv = try_to_promote(device, timeout, (mode & BLK_OPEN_NDELAY));
++				rv = try_to_promote(device, timeout,
++						    (mode & FMODE_NDELAY));
+ 				if (rv < SS_SUCCESS)
+ 					drbd_info(resource, "Auto-promote failed: %s (%d)\n",
+ 						  drbd_set_st_err_str(rv), rv);
+ 			}
+-		} else if ((mode & BLK_OPEN_NDELAY) == 0) {
++		} else if ((mode & FMODE_NDELAY) == 0) {
+ 			/* Double check peers
+ 			 *
+ 			 * Some services may try to first open ro, and only if that
+@@ -3073,14 +3088,14 @@ static int drbd_open(struct gendisk *gd,
+ 			}
+ 		}
+ 	} else if (resource->role[NOW] != R_PRIMARY &&
+-			!(mode & BLK_OPEN_WRITE) && !drbd_allow_oos) {
++			!(mode & FMODE_WRITE) && !drbd_allow_oos) {
+ 		err = -EMEDIUMTYPE;
+ 		goto out;
+ 	}
+ 
+ 	if (test_bit(UNREGISTERED, &device->flags)) {
+ 		err = -ENODEV;
+-	} else if (mode & BLK_OPEN_WRITE) {
++	} else if (mode & FMODE_WRITE) {
+ 		if (resource->role[NOW] != R_PRIMARY)
+ 			err = rv == SS_INTERRUPTED ? -ERESTARTSYS : -EROFS;
+ 	} else /* READ access only */ {
+@@ -3104,8 +3119,8 @@ out:
+ 
+ 	mutex_unlock(&resource->open_release);
+ 	if (err) {
+-		drbd_release(gd);
+-		if (err == -EAGAIN && !(mode & BLK_OPEN_NDELAY))
++		drbd_release(bdev->bd_disk, 0);
++		if (err == -EAGAIN && !(mode & FMODE_NDELAY))
+ 			err = -EMEDIUMTYPE;
+ 	}
+ 
+@@ -3221,7 +3236,10 @@ static void drbd_fsync_device(struct drb
+ {
+ 	struct drbd_resource *resource = device->resource;
+ 
+-	sync_blockdev(device->vdisk->part0);
++	struct block_device *bdev = bdget_disk(device->vdisk, 0);
++	if (bdev)
++		sync_blockdev(bdev);
++	bdput(bdev);
+ 	/* Prevent writes occurring after demotion, at least
+ 	 * the writes already submitted in this context. This
+ 	 * covers the case where DRBD auto-demotes on release,
+@@ -3246,7 +3264,7 @@ static void drbd_fsync_device(struct drb
+ 	drbd_flush_peer_acks(resource);
+ }
+ 
+-static void drbd_release(struct gendisk *gd)
++static void drbd_release(struct gendisk *gd, fmode_t mode)
+ {
+ 	struct drbd_device *device = gd->private_data;
+ 	struct drbd_resource *resource = device->resource;
+@@ -3733,6 +3751,61 @@ static void drbd_cleanup(void)
+ 
+ 	pr_info("module cleanup done.\n");
+ }
++/**
++  * drbd_congested() - Callback for the flusher thread
++  * @congested_data:	User data
++  * @bdi_bits:		Bits the BDI flusher thread is currently interested in
++  *
++  * Returns 1<<WB_async_congested and/or 1<<WB_sync_congested if we are congested.
++  */
++static int drbd_congested(void *congested_data, int bdi_bits) {
++	struct drbd_device *device = congested_data;
++	struct request_queue *q;
++	int r = 0;
++
++	if (!may_inc_ap_bio(device)) {
++		/* DRBD has frozen IO */
++		r = bdi_bits;
++		goto out;
++	}
++
++	if (test_bit(CALLBACK_PENDING, &device->resource->flags)) {
++		r |= (1 << WB_async_congested);
++		/* Without good local data, we would need to read from remote,
++ 		 * and that would need the worker thread as well, which is
++ 		 * currently blocked waiting for that usermode helper to
++ 		 * finish.
++ 		 */
++		if (!get_ldev_if_state(device, D_UP_TO_DATE))
++			r |= (1 << WB_sync_congested);
++		else
++			put_ldev(device);
++		r &= bdi_bits;
++		goto out;
++	}
++
++	if (get_ldev(device)) {
++		q = bdev_get_queue(device->ldev->backing_bdev);
++		r = bdi_congested(q->backing_dev_info, bdi_bits);
++		put_ldev(device);
++	}
++
++	if (bdi_bits & (1 << WB_async_congested)) {
++		struct drbd_peer_device *peer_device;
++
++		rcu_read_lock();
++		for_each_peer_device_rcu (peer_device, device) {
++			if (test_bit(NET_CONGESTED, &peer_device->connection->transport.flags)) {
++				r |= (1 << WB_async_congested);
++				break;
++			}
++		}
++		rcu_read_unlock();
++	}
++
++out:
++	return r;
++}
+ 
+ static void drbd_init_workqueue(struct drbd_work_queue *wq)
+ {
+@@ -3857,7 +3930,7 @@ void drbd_flush_peer_acks(struct drbd_re
+ 
+ static void peer_ack_timer_fn(struct timer_list *t)
+ {
+-	struct drbd_resource *resource = timer_container_of(resource, t, peer_ack_timer);
++	struct drbd_resource *resource = from_timer(resource, t, peer_ack_timer);
+ 
+ 	drbd_flush_peer_acks(resource);
+ }
+@@ -3975,7 +4048,7 @@ struct drbd_resource *drbd_create_resour
+ {
+ 	struct drbd_resource *resource;
+ 
+-	resource = kzalloc_obj(struct drbd_resource);
++	resource = kzalloc(sizeof(struct drbd_resource), GFP_KERNEL);
+ 	if (!resource)
+ 		goto fail;
+ 	resource->name = kstrdup(name, GFP_KERNEL);
+@@ -4069,7 +4142,8 @@ struct drbd_connection *drbd_create_conn
+ 	if (drbd_alloc_send_buffers(connection))
+ 		goto fail;
+ 
+-	connection->current_epoch = kzalloc_obj(struct drbd_epoch);
++	connection->current_epoch = kzalloc(sizeof(struct drbd_epoch),
++					    GFP_KERNEL);
+ 	if (!connection->current_epoch)
+ 		goto fail;
+ 
+@@ -4086,7 +4160,7 @@ struct drbd_connection *drbd_create_conn
+ 	connection->send.current_epoch_nr = 0;
+ 	connection->send.current_epoch_writes = 0;
+ 	connection->send.current_dagtag_sector =
+-		resource->dagtag_sector - ((BIO_MAX_VECS << PAGE_SHIFT) >> SECTOR_SHIFT) - 1;
++		resource->dagtag_sector - ((BIO_MAX_PAGES << PAGE_SHIFT) >> SECTOR_SHIFT) - 1;
+ 
+ 	connection->cstate[NOW] = C_STANDALONE;
+ 	connection->peer_role[NOW] = R_UNKNOWN;
+@@ -4308,7 +4382,7 @@ struct drbd_peer_device *create_peer_dev
+ 	struct drbd_peer_device *peer_device;
+ 	int err;
+ 
+-	peer_device = kzalloc_obj(struct drbd_peer_device);
++	peer_device = kzalloc(sizeof(struct drbd_peer_device), GFP_KERNEL);
+ 	if (!peer_device)
+ 		return NULL;
+ 
+@@ -4417,6 +4491,7 @@ enum drbd_ret_code drbd_create_device(st
+ 	struct drbd_resource *resource = adm_ctx->resource;
+ 	struct drbd_connection *connection;
+ 	struct drbd_device *device;
++	struct request_queue *q;
+ 	struct drbd_peer_device *peer_device, *tmp_peer_device;
+ 	struct gendisk *disk;
+ 	LIST_HEAD(peer_devices);
+@@ -4433,7 +4508,7 @@ enum drbd_ret_code drbd_create_device(st
+ 		return ERR_MINOR_OR_VOLUME_EXISTS;
+ 
+ 	/* GFP_KERNEL, we are outside of all write-out paths */
+-	device = kzalloc_obj(struct drbd_device);
++	device = kzalloc(sizeof(struct drbd_device), GFP_KERNEL);
+ 	if (!device)
+ 		return ERR_NOMEM;
+ 	kref_init(&device->kref);
+@@ -4492,9 +4567,13 @@ enum drbd_ret_code drbd_create_device(st
+ 
+ 	init_rwsem(&device->uuid_sem);
+ 
+-	disk = blk_alloc_disk(NULL, NUMA_NO_NODE);
+-	if (IS_ERR(disk)) {
+-		err = PTR_ERR(disk);
++	q = blk_alloc_queue(GFP_KERNEL);
++	if (!q) {
++		goto out_no_q;
++	}
++	device->rq_queue = q;
++	disk = alloc_disk(1);
++	if (!disk) {
+ 		goto out_no_disk;
+ 	}
+ 
+@@ -4502,15 +4581,19 @@ enum drbd_ret_code drbd_create_device(st
+ 	INIT_WORK(&device->try_get_resynced_work, drbd_try_get_resynced_work_fn);
+ 
+ 	device->vdisk = disk;
+-	device->rq_queue = disk->queue;
+ 
+ 	disk->major = DRBD_MAJOR;
+ 	disk->first_minor = minor;
+-	disk->minors = 1;
++	disk->queue = q;
+ 	disk->fops = &drbd_ops;
+-	disk->flags |= GENHD_FL_NO_PART;
++	disk->flags |= GENHD_FL_NO_PART_SCAN;
+ 	sprintf(disk->disk_name, "drbd%d", minor);
+ 	disk->private_data = device;
++	q->backing_dev_info->congested_fn = drbd_congested;
++	q->backing_dev_info->congested_data = device;
++	blk_queue_make_request(q, drbd_make_request);
++	disk->queue->backing_dev_info->capabilities |= BDI_CAP_STABLE_WRITES;
++	blk_queue_write_cache(disk->queue, true, true);
+ 
+ 	device->md_io.page = alloc_page(GFP_KERNEL);
+ 	if (!device->md_io.page)
+@@ -4592,9 +4675,7 @@ enum drbd_ret_code drbd_create_device(st
+ 		goto out_remove_peer_device;
+ 	}
+ 
+-	err = add_disk(disk);
+-	if (err)
+-		goto out_destroy_submitter;
++	add_disk(disk);
+ 	device->have_quorum[OLD] =
+ 	device->have_quorum[NEW] =
+ 		(resource->res_opts.quorum == QOU_OFF);
+@@ -4613,10 +4694,6 @@ enum drbd_ret_code drbd_create_device(st
+ 	drbd_debugfs_device_add(device);
+ 	*p_device = device;
+ 	return NO_ERROR;
+-
+-out_destroy_submitter:
+-	destroy_workqueue(device->submit.wq);
+-	device->submit.wq = NULL;
+ out_remove_peer_device:
+ 	list_splice_init_rcu(&device->peer_devices, &tmp, synchronize_rcu);
+ 	list_for_each_entry_safe(peer_device, tmp_peer_device, &tmp, peer_devices) {
+@@ -4652,6 +4729,8 @@ out_no_peer_device:
+ out_no_io_page:
+ 	put_disk(disk);
+ out_no_disk:
++	blk_cleanup_queue(q);
++out_no_q:
+ 	kref_put(&resource->kref, drbd_destroy_resource);
+ 	kref_debug_put(&resource->kref_debug, 4);
+ 		/* kref debugging wants an extra put, see has_refs() */
+@@ -4694,7 +4773,7 @@ void drbd_unregister_device(struct drbd_
+ 	device->submit_conflict.wq = NULL;
+ 	destroy_workqueue(device->submit.wq);
+ 	device->submit.wq = NULL;
+-	timer_shutdown_sync(&device->request_timer);
++	del_timer_sync(&device->request_timer);
+ }
+ 
+ void drbd_reclaim_device(struct rcu_head *rp)
+@@ -4716,7 +4795,7 @@ void drbd_reclaim_device(struct rcu_head
+ 
+ static void shutdown_connect_timer(struct drbd_connection *connection)
+ {
+-	if (timer_shutdown_sync(&connection->connect_timer)) {
++	if (del_timer_sync(&connection->connect_timer)) {
+ 		kref_debug_put(&connection->kref_debug, 11);
+ 		kref_put(&connection->kref, drbd_destroy_connection);
+ 	}
+@@ -4724,7 +4803,7 @@ static void shutdown_connect_timer(struc
+ 
+ void del_connect_timer(struct drbd_connection *connection)
+ {
+-	if (timer_delete_sync(&connection->connect_timer)) {
++	if (del_timer_sync(&connection->connect_timer)) {
+ 		kref_debug_put(&connection->kref_debug, 11);
+ 		kref_put(&connection->kref, drbd_destroy_connection);
+ 	}
+@@ -4790,9 +4869,49 @@ void drbd_reclaim_path(struct rcu_head *
+ 	kref_put(&path->kref, drbd_destroy_path);
+ }
+ 
++static int __init double_check_for_kabi_breakage(void)
++{
++#if defined(RHEL_RELEASE_CODE) && ((RHEL_RELEASE_CODE & 0xff00) == 0x700)
++	/* RHEL 7.5 chose to change sizeof(struct nla_policy), and to
++	 * lie about that, which makes the module version magic believe
++	 * it was compatible, while it is not.  To avoid "surprises" in
++	 * nla_parse() later, we ask the running kernel about its
++	 * opinion about the nla_policy_len() of this dummy nla_policy,
++	 * and if it does not agree, we fail on module load already. */
++	static struct nla_policy dummy[] = {
++		[0] = {
++			.type = NLA_UNSPEC,
++			.len = 8,
++		},
++		[1] = {
++			.type = NLA_UNSPEC,
++			.len = 80,
++		},
++		[2] = {
++			.type = NLA_UNSPEC,
++			.len = 800,
++		},
++		[9] = {
++			.type = NLA_UNSPEC,
++		},
++	};
++	int len = nla_policy_len(dummy, 3);
++	if (len != 900) {
++		pr_notice("kernel disagrees about the layout of struct nla_policy (%d)\n",
++			  len);
++		pr_err("kABI breakage detected! module compiled for: %s\n",
++		       UTS_RELEASE);
++		return -EINVAL;
++	}
++#endif
++	return 0;
++}
++
+ static int __init drbd_init(void)
+ {
+ 	int err;
++	if (double_check_for_kabi_breakage())
++		return -EINVAL;
+ 
+ 	initialize_kref_debugging();
+ 
+@@ -5012,7 +5131,7 @@ static int __drbd_md_sync(struct drbd_de
+ 	if (device->disk_state[NOW] == D_FAILED ||
+ 	    (device->disk_state[NOW] == D_DETACHING &&
+ 	     test_bit(FORCE_DETACH, &device->flags))) {
+-		timer_delete(&device->md_sync_timer);
++		del_timer(&device->md_sync_timer);
+ 		goto out;
+ 	}
+ 
+@@ -5020,7 +5139,7 @@ static int __drbd_md_sync(struct drbd_de
+ 	if (!buffer)
+ 		goto out;
+ 
+-	timer_delete(&device->md_sync_timer);
++	del_timer(&device->md_sync_timer);
+ 	/* timer may be rearmed by drbd_md_mark_dirty() now. */
+ 
+ 	if (test_and_clear_bit(MD_DIRTY, &device->flags) || !maybe) {
+@@ -6786,7 +6905,7 @@ void drbd_queue_bitmap_io(struct drbd_de
+ 
+ 	D_ASSERT(device, current == device->resource->worker.task);
+ 
+-	bm_io_work = kmalloc_obj(*bm_io_work, GFP_NOIO);
++	bm_io_work = kmalloc(sizeof(*bm_io_work), GFP_NOIO);
+ 	if (!bm_io_work) {
+ 		if (done)
+ 			done(device, peer_device, -ENOMEM);
+@@ -6956,7 +7075,7 @@ bool drbd_md_test_peer_flag(struct drbd_
+ 
+ static void md_sync_timer_fn(struct timer_list *t)
+ {
+-	struct drbd_device *device = timer_container_of(device, t, md_sync_timer);
++	struct drbd_device *device = from_timer(device, t, md_sync_timer);
+ 
+ 	drbd_device_post_work(device, MD_SYNC);
+ }
+--- drbd_kref_debug.c
++++ /tmp/cocci-output-868632-39198f-drbd_kref_debug.c
+@@ -1,5 +1,6 @@
+ // SPDX-License-Identifier: GPL-2.0-only
+ #include <drbd_kref_debug.h>
++#define MSG_SPLICE_PAGES 0x8000000
+ #include "drbd_int.h"
+ 
+ 
+--- drbd_interval.c
++++ /tmp/cocci-output-868632-5e7255-drbd_interval.c
+@@ -3,9 +3,11 @@
+  * Copyright (C) 2011, LINBIT HA-Solutions GmbH.
+  */
+ 
++#include "drbd_wrappers.h"
+ #include <asm/bug.h>
+ #include <linux/kernel.h>
+ #include <linux/rbtree_augmented.h>
++#define MSG_SPLICE_PAGES 0x8000000
+ #include "drbd_interval.h"
+ 
+ /*
+@@ -19,9 +21,31 @@ sector_t interval_end(struct rb_node *no
+ 	return this->end;
+ }
+ 
+-#define NODE_END(node) ((node)->sector + ((node)->size >> 9))
+-RB_DECLARE_CALLBACKS_MAX(static, augment_callbacks, struct drbd_interval, rb,
+-		sector_t, end, NODE_END);
++/**
++ * compute_subtree_last  -  compute end of @node
++ *
++ * The end of an interval is the highest (start + (size >> 9)) value of this
++ * node and of its children.  Called for @node and its parents whenever the end
++ * may have changed.
++ */
++static inline sector_t
++compute_subtree_last(struct drbd_interval *node) {
++	sector_t max = node->sector + (node->size >> 9);
++
++	if (node->rb.rb_left) {
++		sector_t left = interval_end(node->rb.rb_left);
++		if (left > max)
++			max = left;
++	}
++	if (node->rb.rb_right) {
++		sector_t right = interval_end(node->rb.rb_right);
++		if (right > max)
++			max = right;
++	}
++	return max;
++}
++RB_DECLARE_CALLBACKS(static, augment_callbacks, struct drbd_interval, rb,
++		sector_t, end, compute_subtree_last);
+ 
+ static const char * const drbd_interval_type_names[] = {
+ 	[INTERVAL_LOCAL_WRITE]    = "LocalWrite",
+--- drbd_debugfs.c
++++ /tmp/cocci-output-868632-e251dc-drbd_debugfs.c
+@@ -4,6 +4,7 @@
+  */
+ 
+ #define pr_fmt(fmt)	KBUILD_MODNAME " debugfs: " fmt
++#include "drbd_wrappers.h"
+ #include <linux/kernel.h>
+ #include <linux/module.h>
+ #include <linux/debugfs.h>
+@@ -12,6 +13,7 @@
+ #include <linux/list.h>
+ #include <generated/utsrelease.h>
+ #include <uapi/linux/drbd_genl.h>
++#define MSG_SPLICE_PAGES 0x8000000
+ 
+ #include "drbd_int.h"
+ #include "drbd_req.h"
+@@ -826,11 +828,16 @@ void drbd_debugfs_resource_cleanup(struc
+ 
+ void drbd_debugfs_resource_rename(struct drbd_resource *resource, const char *new_name)
+ {
+-	int err;
+-
+-	err = debugfs_change_name(resource->debugfs_res, "%s", new_name);
+-	if (err)
++	struct dentry *new_d;new_d = debugfs_rename(drbd_debugfs_resources,
++						    resource->debugfs_res,
++						    drbd_debugfs_resources,
++						    new_name);
++	if (IS_ERR(new_d)) {
+ 		drbd_err(resource, "failed to rename debugfs entry for resource\n");
++	} else
++	{
++		resource->debugfs_res = new_d;
++	}
+ }
+ 
+ static void seq_print_one_timing_detail(struct seq_file *m,
+@@ -1117,7 +1124,9 @@ void drbd_debugfs_connection_add(struct
+ 	int vnr;
+ 
+ 	rcu_read_lock();
+-	strscpy(conn_name, rcu_dereference(connection->transport.net_conf)->name);
++	strscpy(conn_name,
++		rcu_dereference(connection->transport.net_conf)->name,
++		sizeof(conn_name));
+ 	rcu_read_unlock();
+ 
+ 	dentry = debugfs_create_dir(conn_name, conns_dir);
+@@ -2059,6 +2068,113 @@ static const struct file_operations drbd
+ 
+ static int drbd_compat_show(struct seq_file *m, void *ignored)
+ {
++	seq_puts(m, "bio_split_to_limits__no_present\n");
++	seq_puts(m, "blk_queue_split__yes_has_two_parameters\n");
++	seq_puts(m, "rdma_reject__no_4-arguments\n");
++	seq_puts(m, "bio_alloc__no_has_4_params\n");
++	seq_puts(m, "bio_alloc_clone__no_present\n");
++	seq_puts(m, "bio_bi_bdev__no_present\n");
++	seq_puts(m, "bvec_kmap_local__no_present\n");
++	seq_puts(m, "bvec_virt__no_present\n");
++	seq_puts(m, "bio_for_each_bvec__no_present\n");
++	seq_puts(m, "bvec_page_struct_contiguous__no_guaranteed\n");
++	seq_puts(m, "sendpage__yes_present\n");
++	seq_puts(m, "iter_source__no_present\n");
++	seq_puts(m, "queue_limits_features__no_present\n");
++	seq_puts(m, "blk_alloc_disk__no_takes_queue_limits\n");
++	seq_puts(m, "blk_alloc_disk__no_present\n");
++	seq_puts(m, "submit_bio__no_returns_void\n");
++	seq_puts(m, "submit_bio__no_present\n");
++	seq_puts(m, "blk_queue_make_request__yes_present\n");
++	seq_puts(m, "genl_policy__no_in_ops\n");
++	seq_puts(m, "genl_maxattr__no_in_ops\n");
++	seq_puts(m, "genl_pre_doit_split_ops__no_present\n");
++	seq_puts(m, "genl_resv_start_op__no_present\n");
++	seq_puts(m, "queue_flag_stable_writes__no_present\n");
++	seq_puts(m, "queue_flag_discard__yes_present\n");
++	seq_puts(m, "blk_opf_t__no_present\n");
++	seq_puts(m, "bio_start_io_acct__no_present\n");
++	seq_puts(m, "enum_req_op__no_present\n");
++	seq_puts(m, "rb_declare_callbacks_max__no_present\n");
++	seq_puts(m, "alloc_obj_default_gfp__no_present\n");
++	seq_puts(m, "kmalloc_obj__no_present\n");
++	seq_puts(m, "kzalloc_flex__no_present\n");
++	seq_puts(m, "part_stat_h__no_present\n");
++	seq_puts(m, "__vmalloc__no_has_2_params\n");
++	seq_puts(m, "tcp_sock_set_cork__no_present\n");
++	seq_puts(m, "tcp_sock_set_nodelay__no_present\n");
++	seq_puts(m, "tcp_sock_set_quickack__no_present\n");
++	seq_puts(m, "sock_set_keepalive__no_present\n");
++	seq_puts(m, "tcp_sock_set_keepidle__no_present\n");
++	seq_puts(m, "tcp_sock_set_keepcnt__no_present\n");
++	seq_puts(m, "submit_bio_noacct__no_present\n");
++	seq_puts(m, "bdi_congested__yes_present\n");
++	seq_puts(m, "congested_fn__yes_present\n");
++	seq_puts(m, "queue_limits_start_update__no_present\n");
++	seq_puts(m, "disk_update_readahead__no_present\n");
++	seq_puts(m, "blk_queue_update_readahead__no_present\n");
++	seq_puts(m, "struct_gendisk__no_has_backing_dev_info\n");
++	seq_puts(m, "sendpage_ok__no_present\n");
++	seq_puts(m, "fallthrough__no_present\n");
++	seq_puts(m, "set_capacity_and_notify__no_present\n");
++	seq_puts(m, "revalidate_disk_size__no_present\n");
++	seq_puts(m, "sched_set_fifo__no_present\n");
++	seq_puts(m, "vermagic_h__yes_can_include\n");
++	seq_puts(m, "nla_strscpy__no_present\n");
++	seq_puts(m, "strscpy_2_args__no_present\n");
++	seq_puts(m, "nla_policy_max_len__no_present\n");
++	seq_puts(m, "part_stat_read__no_takes_block_device\n");
++	seq_puts(m, "part_stat_read_accum__no_present\n");
++	seq_puts(m, "bdgrab__yes_present\n");
++	seq_puts(m, "gendisk_part0__no_is_block_device\n");
++	seq_puts(m, "bio_max_segs__no_present\n");
++	seq_puts(m, "bio_max_vecs__no_present\n");
++	seq_puts(m, "fs_dax_get_by_bdev__no_takes_start_off_and_holder\n");
++	seq_puts(m, "fs_dax_get_by_bdev__no_takes_start_off\n");
++	seq_puts(m, "add_disk__no_returns_int\n");
++	seq_puts(m, "bdev_nr_sectors__no_present\n");
++	seq_puts(m, "genhd_fl_no_part__no_present\n");
++	seq_puts(m, "dax_direct_access__no_takes_mode\n");
++	seq_puts(m, "bdev_max_discard_sectors__no_present\n");
++	seq_puts(m, "blk_queue_max_write_same_sectors__yes_present\n");
++	seq_puts(m, "blkdev_issue_discard__yes_takes_flags\n");
++	seq_puts(m, "bdev_end_io_acct__no_takes_sectors\n");
++	seq_puts(m, "drbd_wrappers__yes_need\n");
++	seq_puts(m, "bdev_discard_granularity__no_present\n");
++	seq_puts(m, "kvfree_rcu_mightsleep__no_present\n");
++	seq_puts(m, "kvfree_rcu__no_present\n");
++	seq_puts(m, "get_random_u32_below__no_present\n");
++	seq_puts(m, "get_random_u32__no_present\n");
++	seq_puts(m, "sk_use_task_frag__no_present\n");
++	seq_puts(m, "timer_shutdown__no_present\n");
++	seq_puts(m, "blk_mode_t__no_present\n");
++	seq_puts(m, "bdev_file_open_by_path__no_present\n");
++	seq_puts(m, "bdev_open_by_path__no_present\n");
++	seq_puts(m, "blkdev_put__no_has_holder\n");
++	seq_puts(m, "blkdev_get_by_path__no_has_holder_ops\n");
++	seq_puts(m, "block_device_operations_open__no_takes_gendisk\n");
++	seq_puts(m, "tasklet_setup__no_present\n");
++	seq_puts(m,
++		 "block_device_operations_release__no_takes_single_argument\n");
++	seq_puts(m, "genl_info_userhdr__no_present\n");
++	seq_puts(m, "need_recalc_sigpending__yes_need\n");
++	seq_puts(m, "tls_get_record_type__no_present\n");
++	seq_puts(m, "bio_advance_iter_single__no_present\n");
++	seq_puts(m, "kmap_local_page__no_present\n");
++	seq_puts(m, "counted_by__no_present\n");
++	seq_puts(m, "linux_unaligned_h__no_present\n");
++	seq_puts(m, "sk_set_nospace__no_present\n");
++	seq_puts(m, "genlmsg_multicast_allns__no_has_4_params\n");
++	seq_puts(m, "debugfs_change_name__no_present\n");
++	seq_puts(m, "queue_limits_max_hw_zone_append_sectors__no_present\n");
++	seq_puts(m, "queue_limits_max_zone_append_sectors__no_present\n");
++	seq_puts(m, "timer_delete__no_present\n");
++	seq_puts(m, "mempool_is_saturated__no_present\n");
++	seq_puts(m, "timer_container_of__no_present\n");
++	seq_puts(m, "bdev_freeze__no_present\n");
++	seq_puts(m, "thaw_bdev__yes_takes_super_block\n");
++	seq_puts(m, "queue_limits_max_hw_wzeroes_unmap_sectors__no_present\n");
++	seq_puts(m, "struct_sockaddr_unsized__no_present\n");
+ 	return 0;
+ }
+ 
+--- drbd_dax_pmem.c
++++ /tmp/cocci-output-868632-818dcc-drbd_dax_pmem.c
+@@ -13,12 +13,14 @@
+  *   writing transactions, the unmangled LRU-cache hash table is there.
+  */
+ 
++#include "drbd_wrappers.h"
+ #include <linux/vmalloc.h>
+ #include <linux/slab.h>
+ #include <linux/dax.h>
+ #include <linux/libnvdimm.h>
+ #include <linux/blkdev.h>
+ #include <linux/sizes.h>
++#define MSG_SPLICE_PAGES 0x8000000
+ #include "drbd_int.h"
+ #include "drbd_dax_pmem.h"
+ #include "drbd_meta_data.h"
+@@ -52,7 +54,7 @@ static int map_superblock_for_dax(struct
+ 	int id;
+ 
+ 	id = dax_read_lock();
+-	len = dax_direct_access(dax_dev, pgoff, want, DAX_ACCESS, &kaddr, NULL);
++	len = dax_direct_access(dax_dev, pgoff, want, &kaddr, NULL);
+ 	dax_read_unlock(id);
+ 
+ 	if (len < want)
+@@ -71,9 +73,8 @@ int drbd_dax_open(struct drbd_backing_de
+ {
+ 	struct dax_device *dax_dev;
+ 	int err;
+-	u64 part_off;
+ 
+-	dax_dev = fs_dax_get_by_bdev(bdev->md_bdev, &part_off, NULL, NULL);
++	dax_dev = fs_dax_get_by_bdev(bdev->md_bdev);
+ 	if (!dax_dev)
+ 		return -ENODEV;
+ 
+@@ -109,7 +110,7 @@ int drbd_dax_map(struct drbd_backing_dev
+ 	int id;
+ 
+ 	id = dax_read_lock();
+-	len = dax_direct_access(dax_dev, pgoff, want, DAX_ACCESS, &kaddr, NULL);
++	len = dax_direct_access(dax_dev, pgoff, want, &kaddr, NULL);
+ 	dax_read_unlock(id);
+ 
+ 	if (len < want)
+--- drbd_bitmap.c
++++ /tmp/cocci-output-868632-621502-drbd_bitmap.c
+@@ -8,6 +8,7 @@
+ 
+ #define pr_fmt(fmt)	KBUILD_MODNAME ": " fmt
+ 
++#include "drbd_wrappers.h"
+ #include <linux/bitops.h>
+ #include <linux/vmalloc.h>
+ #include <linux/string.h>
+@@ -15,6 +16,7 @@
+ #include <linux/slab.h>
+ #include <linux/dynamic_debug.h>
+ #include <linux/libnvdimm.h>
++#define MSG_SPLICE_PAGES 0x8000000
+ 
+ #include "drbd_int.h"
+ #include "drbd_meta_data.h"
+@@ -197,7 +199,7 @@ _drbd_bm_lock(struct drbd_device *device
+ 	b->bm_flags |= flags & BM_LOCK_ALL;
+ 
+ 	b->bm_why  = why;
+-	strscpy(b->bm_task_comm, current->comm);
++	strscpy(b->bm_task_comm, current->comm, sizeof(b->bm_task_comm));
+ 	b->bm_task_pid = task_pid_nr(current);
+ 	if (slot_lock)
+ 		b->bm_locked_slot_index = peer_device->bitmap_index;
+@@ -416,7 +418,8 @@ static struct page **bm_realloc_pages(st
+ 	new_pages = kzalloc(bytes, GFP_NOIO | __GFP_NOWARN);
+ 	if (!new_pages) {
+ 		new_pages = __vmalloc(bytes,
+-				GFP_NOIO | __GFP_HIGHMEM | __GFP_ZERO);
++				      GFP_NOIO | __GFP_HIGHMEM | __GFP_ZERO,
++				      PAGE_KERNEL);
+ 		if (!new_pages)
+ 			return NULL;
+ 	}
+@@ -460,7 +463,7 @@ struct drbd_bitmap *drbd_bm_alloc(unsign
+ 	if (max_peers < 1 || max_peers > DRBD_PEERS_MAX)
+ 		return NULL;
+ 
+-	b = kzalloc_obj(struct drbd_bitmap);
++	b = kzalloc(sizeof(struct drbd_bitmap), GFP_KERNEL);
+ 	if (!b)
+ 		return NULL;
+ 
+@@ -1323,8 +1326,11 @@ static void drbd_bm_endio(struct bio *bi
+ 	 * meta-data shares the backing device's disk: the detector reads the
+ 	 * part_stat counters of that whole disk.
+ 	 */
+-	if (device->ldev->md_bdev->bd_disk == device->ldev->backing_bdev->bd_disk)
+-		atomic_add(bio->bi_io_vec[0].bv_len >> 9, &device->rs_sect_done);
++	if (device->ldev->md_bdev->bd_disk == device->ldev->backing_bdev->bd_disk) {
++		if (bdev_get_queue(device->ldev->backing_bdev)->mq_ops)
++			atomic_add(bio->bi_io_vec[0].bv_len >> 9,
++				   &device->rs_sect_done);
++	}
+ 
+ 	if (copy_pages)
+ 		mempool_free(bio->bi_io_vec[0].bv_page, &drbd_md_io_page_pool);
+@@ -1364,7 +1370,7 @@ static void bm_page_io_async(struct drbd
+ 	sector_t first_bm_sect;
+ 	sector_t on_disk_sector;
+ 	unsigned int len;
+-	enum req_op op = ctx->flags & BM_AIO_READ ? REQ_OP_READ : REQ_OP_WRITE;
++	unsigned int op = ctx->flags & BM_AIO_READ ? REQ_OP_READ : REQ_OP_WRITE;
+ 
+ 	first_bm_sect = device->ldev->md.md_offset + device->ldev->md.bm_offset;
+ 	on_disk_sector = first_bm_sect + (((sector_t)page_nr) << (PAGE_SHIFT-SECTOR_SHIFT));
+@@ -1409,8 +1415,11 @@ static void bm_page_io_async(struct drbd
+ 	} else
+ 		page = b->bm_pages[page_nr];
+ 
+-	bio = bio_alloc_bioset(device->ldev->md_bdev, 1, op, GFP_NOIO,
+-		&drbd_md_io_bio_set);
++	bio = bio_alloc_bioset(GFP_NOIO, 1, &drbd_md_io_bio_set);
++	if (bio) {
++		bio_set_dev(bio, device->ldev->md_bdev);
++		bio->bi_opf = op;
++	}
+ 	bio->bi_iter.bi_sector = on_disk_sector;
+ 	__bio_add_page(bio, page, len, 0);
+ 	bio->bi_private = ctx;
+@@ -1420,6 +1429,8 @@ static void bm_page_io_async(struct drbd
+ 		bio->bi_status = BLK_STS_IOERR;
+ 		bio_endio(bio);
+ 	} else {
++		if (device->ldev->md_bdev->bd_disk == device->ldev->backing_bdev->bd_disk && !bdev_get_queue(device->ldev->backing_bdev)->mq_ops)
++			atomic_add(len >> 9, &device->rs_sect_done);
+ 		submit_bio(bio);
+ 		if (op == REQ_OP_WRITE)
+ 			device->bm_writ_cnt++;
+@@ -1508,7 +1519,7 @@ static int bm_rw_range(struct drbd_devic
+ 	if (!expect(device, b->bm_number_of_pages))
+ 		return -ENODEV;
+ 
+-	ctx = kmalloc_obj(struct drbd_bm_aio_ctx, GFP_NOIO);
++	ctx = kmalloc(sizeof(struct drbd_bm_aio_ctx), GFP_NOIO);
+ 	if (!ctx)
+ 		return -ENOMEM;
+ 
+--- drbd_actlog.c
++++ /tmp/cocci-output-868632-4377bd-drbd_actlog.c
+@@ -6,10 +6,12 @@
+  * Copyright (C) 2008, LINBIT HA-Solutions GmbH.
+  */
+ 
++#include "drbd_wrappers.h"
+ #include <linux/slab.h>
+ #include <linux/crc32c.h>
+ #include <linux/drbd.h>
+ #include <linux/dynamic_debug.h>
++#define MSG_SPLICE_PAGES 0x8000000
+ #include "drbd_int.h"
+ #include "drbd_meta_data.h"
+ #include "drbd_dax_pmem.h"
+@@ -91,13 +93,13 @@ void wait_until_done_or_force_detached(s
+ 
+ static int _drbd_md_sync_page_io(struct drbd_device *device,
+ 				 struct drbd_backing_dev *bdev,
+-				 sector_t sector, enum req_op op)
++				 sector_t sector, unsigned int op)
+ {
+ 	struct bio *bio;
+ 	/* we do all our meta data IO in aligned 4k blocks. */
+ 	const int size = 4096;
+ 	int err;
+-	blk_opf_t op_flags = 0;
++	unsigned int op_flags = 0;
+ 
+ 	if ((op == REQ_OP_WRITE) && !test_bit(MD_NO_FUA, &device->flags))
+ 		op_flags |= REQ_FUA | REQ_PREFLUSH;
+@@ -106,8 +108,11 @@ static int _drbd_md_sync_page_io(struct
+ 	device->md_io.done = 0;
+ 	device->md_io.error = -ENODEV;
+ 
+-	bio = bio_alloc_bioset(bdev->md_bdev, 1, op | op_flags,
+-		GFP_NOIO, &drbd_md_io_bio_set);
++	bio = bio_alloc_bioset(GFP_NOIO, 1, &drbd_md_io_bio_set);
++	if (bio) {
++		bio_set_dev(bio, bdev->md_bdev);
++		bio->bi_opf = op | op_flags;
++	}
+ 	bio->bi_iter.bi_sector = sector;
+ 	err = -EIO;
+ 	if (bio_add_page(bio, device->md_io.page, size, 0) != size)
+@@ -155,8 +160,11 @@ static int drbd_md_flush_backing_dev(str
+ 	device->md_io.done = 0;
+ 	device->md_io.error = -ENODEV;
+ 
+-	bio = bio_alloc_bioset(bdev->backing_bdev, 0, REQ_OP_WRITE | REQ_PREFLUSH,
+-			       GFP_NOIO, &drbd_md_io_bio_set);
++	bio = bio_alloc_bioset(GFP_NOIO, 0, &drbd_md_io_bio_set);
++	if (bio) {
++		bio_set_dev(bio, bdev->backing_bdev);
++		bio->bi_opf = REQ_OP_WRITE | REQ_PREFLUSH;
++	}
+ 	atomic_inc(&device->md_io.in_use);
+ 	device->md_io.submit_jif = jiffies;
+ 	bio->bi_private = device;
+@@ -168,7 +176,7 @@ static int drbd_md_flush_backing_dev(str
+ }
+ 
+ int drbd_md_sync_page_io(struct drbd_device *device, struct drbd_backing_dev *bdev,
+-			 sector_t sector, enum req_op op)
++			 sector_t sector, unsigned int op)
+ {
+ 	int err;
+ 

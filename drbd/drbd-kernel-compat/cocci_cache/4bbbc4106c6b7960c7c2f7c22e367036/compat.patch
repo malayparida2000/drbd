@@ -1,0 +1,545 @@
+warning: dtt_send_bio_rule, node 15: err = ... ;[1,2,5,6,8] in dtt_send_bio may be inconsistently modified
+--- drbd-headers/linux/drbd_nl_defaults.c
++++ /tmp/cocci-output-859393-154920-drbd_nl_defaults.c
+@@ -11,6 +11,7 @@
+ 
+ #include <linux/drbd.h>
+ #include <linux/drbd_limits.h>
++#define MSG_SPLICE_PAGES 0x8000000
+ 
+ void drbd_set_nl_cfg_context_defaults(struct drbd_nl_cfg_context *x)
+ {
+--- drbd-headers/linux/drbd_nl_gen.c
++++ /tmp/cocci-output-859393-c40f66-drbd_nl_gen.c
+@@ -15,6 +15,7 @@
+ #include <uapi/linux/drbd_genl.h>
+ #include <linux/drbd.h>
+ #include <linux/drbd_limits.h>
++#define MSG_SPLICE_PAGES 0x8000000
+ 
+ /* Common nested types */
+ const struct nla_policy drbd_attach_parms_nl_policy[DRBD_A_ATTACH_PARMS_ATTACH_DISCARD_MY_DATA + 1] = {
+@@ -71,8 +72,12 @@ const struct nla_policy drbd_disk_conf_n
+ const struct nla_policy drbd_drbd_cfg_context_nl_policy[DRBD_A_DRBD_CFG_CONTEXT_CTX_PEER_NODE_ID + 1] = {
+ 	[DRBD_A_DRBD_CFG_CONTEXT_CTX_VOLUME] = { .type = NLA_U32, },
+ 	[DRBD_A_DRBD_CFG_CONTEXT_CTX_RESOURCE_NAME] = { .type = NLA_NUL_STRING, .len = 128, },
+-	[DRBD_A_DRBD_CFG_CONTEXT_CTX_MY_ADDR] = NLA_POLICY_MAX_LEN(128),
+-	[DRBD_A_DRBD_CFG_CONTEXT_CTX_PEER_ADDR] = NLA_POLICY_MAX_LEN(128),
++	[DRBD_A_DRBD_CFG_CONTEXT_CTX_MY_ADDR] = {
++		.type = NLA_BINARY, .len = 128
++		},
++	[DRBD_A_DRBD_CFG_CONTEXT_CTX_PEER_ADDR] = {
++		.type = NLA_BINARY, .len = 128
++		},
+ 	[DRBD_A_DRBD_CFG_CONTEXT_CTX_CONN_NAME] = { .type = NLA_NUL_STRING, .len = SHARED_SECRET_MAX, },
+ 	[DRBD_A_DRBD_CFG_CONTEXT_CTX_PEER_NODE_ID] = { .type = NLA_U32, },
+ };
+@@ -138,8 +143,12 @@ const struct nla_policy drbd_new_c_uuid_
+ };
+ 
+ const struct nla_policy drbd_path_parms_nl_policy[DRBD_A_PATH_PARMS_PEER_ADDR + 1] = {
+-	[DRBD_A_PATH_PARMS_MY_ADDR] = NLA_POLICY_MAX_LEN(128),
+-	[DRBD_A_PATH_PARMS_PEER_ADDR] = NLA_POLICY_MAX_LEN(128),
++	[DRBD_A_PATH_PARMS_MY_ADDR] = {
++		.type = NLA_BINARY, .len = 128
++		},
++	[DRBD_A_PATH_PARMS_PEER_ADDR] = {
++		.type = NLA_BINARY, .len = 128
++		},
+ };
+ 
+ const struct nla_policy drbd_peer_device_conf_nl_policy[DRBD_A_PEER_DEVICE_CONF_PEER_TIEBREAKER + 1] = {
+--- drbd-headers/uapi/linux/drbd.h
++++ /tmp/cocci-output-859393-ad7596-drbd.h
+@@ -8,6 +8,7 @@
+ 
+ #include <linux/types.h>
+ #include <asm/byteorder.h>
++#define MSG_SPLICE_PAGES 0x8000000
+ 
+ enum drbd_io_error_p {
+ 	EP_PASS_ON, /* FIXME should the better be named "Ignore"? */
+--- drbd-kernel-compat/handshake/tlshd.c
++++ /tmp/cocci-output-859393-88453d-tlshd.c
+@@ -21,6 +21,7 @@
+ 
+ #include <uapi/linux/keyctl.h>
+ #include <uapi/linux/handshake.h>
++#define MSG_SPLICE_PAGES 0x8000000
+ #include "handshake.h"
+ 
+ struct tls_handshake_req {
+--- drbd-kernel-compat/handshake/request.c
++++ /tmp/cocci-output-859393-c39c2f-request.c
+@@ -22,6 +22,7 @@
+ #include <net/netns/generic.h>
+ 
+ #include <uapi/linux/handshake.h>
++#define MSG_SPLICE_PAGES 0x8000000
+ #include "handshake.h"
+ 
+ /*
+--- drbd-kernel-compat/handshake/netlink.c
++++ /tmp/cocci-output-859393-e41916-netlink.c
+@@ -22,6 +22,7 @@
+ #include <net/netns/generic.h>
+ 
+ #include <uapi/linux/handshake.h>
++#define MSG_SPLICE_PAGES 0x8000000
+ #include "handshake.h"
+ #include "genl.h"
+ 
+--- drbd-kernel-compat/handshake/genl.c
++++ /tmp/cocci-output-859393-ffc772-genl.c
+@@ -9,6 +9,7 @@
+ #include "genl.h"
+ 
+ #include <uapi/linux/handshake.h>
++#define MSG_SPLICE_PAGES 0x8000000
+ 
+ 
+ /* HANDSHAKE_CMD_ACCEPT - do */
+--- kref_debug.c
++++ /tmp/cocci-output-859393-478fba-kref_debug.c
+@@ -4,6 +4,7 @@
+ #include <linux/spinlock.h>
+ #include <linux/seq_file.h>
+ #include <linux/kref.h>
++#define MSG_SPLICE_PAGES 0x8000000
+ #include "kref_debug.h"
+ 
+ static struct list_head kref_debug_objects;
+--- drbd_transport_tcp.c
++++ /tmp/cocci-output-859393-4556f0-drbd_transport_tcp.c
+@@ -22,6 +22,7 @@
+ #include <net/handshake.h>
+ #include <net/tls.h>
+ #include <net/tls_prot.h>
++#define MSG_SPLICE_PAGES 0x8000000
+ #include "drbd_protocol.h"
+ #include "drbd_transport.h"
+ 
+@@ -512,15 +513,15 @@ static int dtt_try_connect(struct dtt_pa
+ 	*  a free one dynamically.
+ 	*/
+ 	what = "bind before connect";
+-	err = socket->ops->bind(socket, (struct sockaddr_unsized *) &my_addr,
+-			path->path.my_addr_len);
++	err = socket->ops->bind(socket, (struct sockaddr *) &my_addr,
++				path->path.my_addr_len);
+ 	if (err < 0)
+ 		goto out;
+ 
+ 	/* connect may fail, peer not yet available.
+ 	 * stay C_CONNECTING, don't go Disconnecting! */
+ 	what = "connect";
+-	err = socket->ops->connect(socket, (struct sockaddr_unsized *) &peer_addr,
++	err = socket->ops->connect(socket, (struct sockaddr *) &peer_addr,
+ 				   path->path.peer_addr_len, 0);
+ 	if (err < 0) {
+ 		err = dtt_socket_err_to_eagain(err);
+@@ -1124,7 +1125,8 @@ static int dtt_init_listener(struct drbd
+ 	addr_len = addr->sa_family == AF_INET6 ? sizeof(struct sockaddr_in6)
+ 		: sizeof(struct sockaddr_in);
+ 
+-	err = s_listen->ops->bind(s_listen, (struct sockaddr_unsized *)&my_addr, addr_len);
++	err = s_listen->ops->bind(s_listen, (struct sockaddr *)&my_addr,
++				  addr_len);
+ 	if (err < 0) {
+ 		what = "bind before listen";
+ 		goto out;
+@@ -1621,7 +1623,6 @@ static int dtt_send_page(struct drbd_tra
+ 	struct socket *socket = tcp_transport->stream[stream];
+ 	struct drbd_net_conf *nc;
+ 	struct msghdr msg;
+-	struct bio_vec bvec;
+ 	int len = size;
+ 	int err = -EIO;
+ 	bool tls;
+@@ -1651,17 +1652,15 @@ static int dtt_send_page(struct drbd_tra
+ 			struct page *p = page + (offset >> PAGE_SHIFT);
+ 			unsigned int poff = offset & ~PAGE_MASK;
+ 			unsigned int chunk = min_t(int, len, PAGE_SIZE - poff);
+-			void *addr = kmap_local_page(p);
++			void *addr = kmap(p);
+ 			struct kvec iov = { .iov_base = addr + poff, .iov_len = chunk };
+ 
+ 			iov_iter_kvec(&msg.msg_iter, ITER_SOURCE, &iov, 1, chunk);
+ 			sent = sock_sendmsg(socket, &msg);
+-			kunmap_local(addr);
++			kunmap(p);
+ 		} else {
+-			bvec_set_page(&bvec, page, len, offset);
+-			iov_iter_bvec(&msg.msg_iter, ITER_SOURCE, &bvec, 1, len);
+-
+-			sent = sock_sendmsg(socket, &msg);
++			sent = socket->ops->sendpage(socket, page, offset,
++						     len, msg.msg_flags);
+ 		}
+ 		if (sent <= 0) {
+ 			if (sent == -EAGAIN) {
+@@ -1700,9 +1699,21 @@ static int dtt_send_bio(struct drbd_tran
+ 	bio_for_each_segment(bvec, bio, iter) {
+ 		int err;
+ 
+-		err = dtt_send_page(transport, DATA_STREAM, bvec.bv_page,
+-				      bvec.bv_offset, bvec.bv_len,
+-				      msg_flags | (bio_iter_last(bvec, iter) ? 0 : MSG_MORE));
++		if (msg_flags & MSG_SPLICE_PAGES) {
++			err = dtt_send_page(transport, DATA_STREAM,
++					      bvec.bv_page,
++					      bvec.bv_offset, bvec.bv_len,
++					      (msg_flags | (bio_iter_last(bvec, iter) ? 0 : MSG_MORE)) & ~MSG_SPLICE_PAGES);
++		} else
++		{
++			err = _dtt_send(container_of(transport, struct drbd_tcp_transport, transport),
++					container_of(transport, struct drbd_tcp_transport, transport)->stream[DATA_STREAM],
++					page_address(bvec.bv_page) + bvec.bv_offset,
++					bvec.bv_len,
++					msg_flags | (bio_iter_last(bvec, iter) ? 0 : MSG_MORE));
++			if (err > 0)
++				err = 0;
++		}
+ 		if (err)
+ 			return err;
+ 	}
+@@ -1731,7 +1742,8 @@ static bool dtt_hint(struct drbd_transpo
+ 		tcp_sock_set_nodelay(socket->sk);
+ 		break;
+ 	case NOSPACE:
+-		sk_set_nospace(socket->sk);
++		if (socket->sk->sk_socket)
++			set_bit(SOCK_NOSPACE, &socket->sk->sk_socket->flags);
+ 		break;
+ 	case QUICKACK:
+ 		tcp_sock_set_quickack(socket->sk, 2);
+--- drbd_transport_rdma2.c
++++ /tmp/cocci-output-859393-68389f-drbd_transport_rdma2.c
+@@ -15,6 +15,7 @@
+ #include <linux/interrupt.h>
+ #include <linux/drbd.h>
+ #include <linux/drbd_nl_types.h>
++#define MSG_SPLICE_PAGES 0x8000000
+ #include "drbd_protocol.h"
+ #include "drbd_transport.h"
+ #include "linux/drbd_config.h" /* for REL_VERSION */
+@@ -5925,9 +5926,9 @@ static int dtr_send_page(struct drbd_tra
+ 			kfree(tx_desc);
+ 			return -ENOMEM;
+ 		}
+-		from = kmap_local_page(caller_page);
++		from = kmap(caller_page);
+ 		memcpy(page_address(page), from + offset, size);
+-		kunmap_local(from);
++		kunmap(caller_page);
+ 		offset = 0;
+ 	}
+ 
+--- drbd_transport_rdma.c
++++ /tmp/cocci-output-859393-a070cb-drbd_transport_rdma.c
+@@ -15,6 +15,7 @@
+ #include <linux/interrupt.h>
+ #include <linux/drbd.h>
+ #include <linux/drbd_nl_types.h>
++#define MSG_SPLICE_PAGES 0x8000000
+ #include "drbd_protocol.h"
+ #include "drbd_transport.h"
+ #include "linux/drbd_config.h" /* for REL_VERSION */
+@@ -3206,9 +3207,9 @@ static int dtr_send_page(struct drbd_tra
+ 			kfree(tx_desc);
+ 			return -ENOMEM;
+ 		}
+-		from = kmap_local_page(caller_page);
++		from = kmap(caller_page);
+ 		memcpy(page_address(page), from + offset, size);
+-		kunmap_local(from);
++		kunmap(caller_page);
+ 		offset = 0;
+ 	}
+ 
+--- drbd_transport_lb-tcp.c
++++ /tmp/cocci-output-859393-65d476-drbd_transport_lb-tcp.c
+@@ -17,6 +17,7 @@
+ #include <linux/drbd_nl_types.h>
+ #include <linux/drbd_config.h>
+ #include <net/tcp.h>
++#define MSG_SPLICE_PAGES 0x8000000
+ #include "drbd_protocol.h"
+ #include "drbd_transport.h"
+ 
+@@ -614,7 +615,7 @@ dtl_recv(struct drbd_transport *transpor
+ static int
+ _dtl_recv_page(struct dtl_transport *dtl_transport, struct page *page, int size)
+ {
+-	void *data = kmap_local_page(page);
++	void *data = kmap(page);
+ 	void *pos = data;
+ 	struct dtl_flow *flow;
+ 	int err;
+@@ -633,7 +634,7 @@ _dtl_recv_page(struct dtl_transport *dtl
+ 	}
+ 	err = pos - data;
+ out:
+-	kunmap_local(data);
++	kunmap(page);
+ 	return err;
+ }
+ 
+@@ -845,7 +846,8 @@ dtl_try_connect(struct drbd_transport *t
+ 	 * a free one dynamically.
+ 	 */
+ 	what = "bind before connect";
+-	err = sock->ops->bind(sock, (struct sockaddr_unsized *) &my_addr, path->path.my_addr_len);
++	err = sock->ops->bind(sock, (struct sockaddr *) &my_addr,
++			      path->path.my_addr_len);
+ 	if (err < 0)
+ 		goto out;
+ 
+@@ -855,7 +857,7 @@ dtl_try_connect(struct drbd_transport *t
+ 	 */
+ 	what = "connect";
+ 	dtl_hook_connecting_socket(dtl_transport, sock, true);
+-	err = sock->ops->connect(sock, (struct sockaddr_unsized *) &peer_addr,
++	err = sock->ops->connect(sock, (struct sockaddr *) &peer_addr,
+ 				   path->path.peer_addr_len, O_NONBLOCK);
+ 	if (err == -EINPROGRESS)
+ 		err = dtl_wait_connected(dtl_transport, sock, connect_int * HZ);
+@@ -1366,7 +1368,8 @@ static int dtl_init_listener(struct drbd
+ 	addr_len = addr->sa_family == AF_INET6 ? sizeof(struct sockaddr_in6)
+ 		: sizeof(struct sockaddr_in);
+ 
+-	err = s_listen->ops->bind(s_listen, (struct sockaddr_unsized *)&my_addr, addr_len);
++	err = s_listen->ops->bind(s_listen, (struct sockaddr *)&my_addr,
++				  addr_len);
+ 	if (err < 0) {
+ 		what = "bind before listen";
+ 		goto out;
+@@ -2005,17 +2008,14 @@ static int _dtl_send_page(struct dtl_tra
+ {
+ 	struct msghdr msg = { .msg_flags = msg_flags | MSG_NOSIGNAL };
+ 	struct drbd_transport *transport = &dtl_transport->transport;
+-	struct bio_vec bvec;
+ 	int len = size;
+ 	int err = -EIO;
+ 
+ 	do {
+ 		int sent;
+ 
+-		bvec_set_page(&bvec, page, len, offset);
+-		iov_iter_bvec(&msg.msg_iter, ITER_SOURCE, &bvec, 1, len);
+-
+-		sent = sock_sendmsg(sock, &msg);
++		sent = sock->ops->sendpage(sock, page, offset, len,
++					   msg.msg_flags);
+ 		if (sent <= 0) {
+ 			if (sent == -EAGAIN) {
+ 				if (drbd_stream_send_timed_out(transport, flow->stream_nr))
+@@ -2214,7 +2214,9 @@ static bool dtl_hint(struct drbd_transpo
+ 			tcp_sock_set_nodelay(sock->sk);
+ 			break;
+ 		case NOSPACE:
+-			sk_set_nospace(sock->sk);
++			if (sock->sk->sk_socket)
++				set_bit(SOCK_NOSPACE,
++					&sock->sk->sk_socket->flags);
+ 			break;
+ 		case QUICKACK:
+ 			tcp_sock_set_quickack(sock->sk, 2);
+--- drbd_transport.c
++++ /tmp/cocci-output-859393-0ea54a-drbd_transport.c
+@@ -8,6 +8,7 @@
+ #include <linux/spinlock.h>
+ #include <linux/module.h>
+ #include <net/ipv6.h>
++#define MSG_SPLICE_PAGES 0x8000000
+ #include "drbd_transport.h"
+ #include "drbd_int.h"
+ 
+--- drbd_state.c
++++ /tmp/cocci-output-859393-8d758d-drbd_state.c
+@@ -8,6 +8,7 @@
+ 
+ #include <linux/random.h>
+ #include <linux/jiffies.h>
++#define MSG_SPLICE_PAGES 0x8000000
+ #include "drbd_int.h"
+ #include "drbd_protocol.h"
+ #include "drbd_req.h"
+--- drbd_sender.c
++++ /tmp/cocci-output-859393-1f5665-drbd_sender.c
+@@ -17,6 +17,7 @@
+ #include <linux/random.h>
+ #include <linux/overflow.h>
+ #include <linux/part_stat.h>
++#define MSG_SPLICE_PAGES 0x8000000
+ 
+ #include "drbd_int.h"
+ #include "drbd_protocol.h"
+--- drbd_req.c
++++ /tmp/cocci-output-859393-4f37af-drbd_req.c
+@@ -10,6 +10,7 @@
+ 
+ #include <linux/slab.h>
+ #include <linux/drbd.h>
++#define MSG_SPLICE_PAGES 0x8000000
+ #include "drbd_int.h"
+ #include "drbd_req.h"
+ 
+--- drbd_receiver.c
++++ /tmp/cocci-output-859393-8e70de-drbd_receiver.c
+@@ -23,6 +23,7 @@
+ #include <linux/random.h>
+ #include <net/ipv6.h>
+ #include <linux/part_stat.h>
++#define MSG_SPLICE_PAGES 0x8000000
+ 
+ #include "drbd_int.h"
+ #include "drbd_meta_data.h"
+@@ -2502,11 +2503,11 @@ static void copy_bio_list(struct bio_lis
+ 		unsigned int len = min(sv.bv_len, dv.bv_len);
+ 		void *s, *d;
+ 
+-		s = kmap_local_page(sv.bv_page);
+-		d = kmap_local_page(dv.bv_page);
++		s = kmap(sv.bv_page);
++		d = kmap(dv.bv_page);
+ 		memcpy(d + dv.bv_offset, s + sv.bv_offset, len);
+-		kunmap_local(d);
+-		kunmap_local(s);
++		kunmap(dv.bv_page);
++		kunmap(sv.bv_page);
+ 
+ 		bio_advance_iter(sb, &si, len);
+ 		if (!si.bi_size) {
+--- drbd_proc.c
++++ /tmp/cocci-output-859393-2d671a-drbd_proc.c
+@@ -6,6 +6,7 @@
+ #include <linux/proc_fs.h>
+ #include <linux/seq_file.h>
+ #include <uapi/linux/drbd_genl.h>
++#define MSG_SPLICE_PAGES 0x8000000
+ #include "drbd_int.h"
+ #include "drbd_transport.h"
+ #include "drbd_legacy_84.h"
+--- drbd_nl_drbd2.c
++++ /tmp/cocci-output-859393-a54bf4-drbd_nl_drbd2.c
+@@ -36,6 +36,7 @@
+ #include <linux/drbd2_nl_gen.h>
+ #include <net/genetlink.h>
+ #include <net/sock.h>
++#define MSG_SPLICE_PAGES 0x8000000
+ 
+ #include "drbd_int.h"
+ #include "drbd_nl.h"
+--- drbd_nl_84.c
++++ /tmp/cocci-output-859393-e1eedf-drbd_nl_84.c
+@@ -23,6 +23,7 @@
+ #include <linux/crc32c.h>
+ #include <net/genetlink.h>
+ #include <net/sock.h>
++#define MSG_SPLICE_PAGES 0x8000000
+ 
+ #include "drbd_int.h"
+ #include "drbd_nl.h"
+--- drbd_nl_legacy.c
++++ /tmp/cocci-output-859393-fee7e8-drbd_nl_legacy.c
+@@ -25,6 +25,7 @@
+ 
+ #include <uapi/linux/drbd_genl.h>
+ #include <linux/drbd_nl_gen.h>
++#define MSG_SPLICE_PAGES 0x8000000
+ 
+ static const struct drbd_nl_dialect drbd_nl_legacy_dialect;
+ 
+--- drbd_nl.c
++++ /tmp/cocci-output-859393-b95e72-drbd_nl.c
+@@ -29,6 +29,7 @@
+ #include <linux/security.h>
+ #include <linux/netlink.h>
+ #include <net/net_namespace.h>
++#define MSG_SPLICE_PAGES 0x8000000
+ 
+ #include "drbd_meta_data.h"
+ #include "drbd_legacy_84.h"
+--- drbd_main.c
++++ /tmp/cocci-output-859393-64e9d4-drbd_main.c
+@@ -65,6 +65,7 @@ MODULE_ALIAS_BLOCKDEV_MAJOR(DRBD_MAJOR);
+ MODULE_SOFTDEP("post: handshake");
+ 
+ #include <linux/moduleparam.h>
++#define MSG_SPLICE_PAGES 0x8000000
+ 
+ #ifdef CONFIG_DRBD_FAULT_INJECTION
+ int drbd_enable_faults;
+--- drbd_kref_debug.c
++++ /tmp/cocci-output-859393-1ac232-drbd_kref_debug.c
+@@ -1,5 +1,6 @@
+ // SPDX-License-Identifier: GPL-2.0-only
+ #include <drbd_kref_debug.h>
++#define MSG_SPLICE_PAGES 0x8000000
+ #include "drbd_int.h"
+ 
+ 
+--- drbd_interval.c
++++ /tmp/cocci-output-859393-4cb40d-drbd_interval.c
+@@ -6,6 +6,7 @@
+ #include <asm/bug.h>
+ #include <linux/kernel.h>
+ #include <linux/rbtree_augmented.h>
++#define MSG_SPLICE_PAGES 0x8000000
+ #include "drbd_interval.h"
+ 
+ /*
+--- drbd_debugfs.c
++++ /tmp/cocci-output-859393-3ee2f1-drbd_debugfs.c
+@@ -12,6 +12,7 @@
+ #include <linux/list.h>
+ #include <generated/utsrelease.h>
+ #include <uapi/linux/drbd_genl.h>
++#define MSG_SPLICE_PAGES 0x8000000
+ 
+ #include "drbd_int.h"
+ #include "drbd_req.h"
+@@ -2059,6 +2060,12 @@ static const struct file_operations drbd
+ 
+ static int drbd_compat_show(struct seq_file *m, void *ignored)
+ {
++	seq_puts(m, "sendpage__yes_present\n");
++	seq_puts(m, "nla_policy_max_len__no_present\n");
++	seq_puts(m, "kmap_local_page__no_present\n");
++	seq_puts(m, "linux_unaligned_h__no_present\n");
++	seq_puts(m, "sk_set_nospace__no_present\n");
++	seq_puts(m, "struct_sockaddr_unsized__no_present\n");
+ 	return 0;
+ }
+ 
+--- drbd_dax_pmem.c
++++ /tmp/cocci-output-859393-07f74f-drbd_dax_pmem.c
+@@ -19,6 +19,7 @@
+ #include <linux/libnvdimm.h>
+ #include <linux/blkdev.h>
+ #include <linux/sizes.h>
++#define MSG_SPLICE_PAGES 0x8000000
+ #include "drbd_int.h"
+ #include "drbd_dax_pmem.h"
+ #include "drbd_meta_data.h"
+--- drbd_bitmap.c
++++ /tmp/cocci-output-859393-f7302e-drbd_bitmap.c
+@@ -15,6 +15,7 @@
+ #include <linux/slab.h>
+ #include <linux/dynamic_debug.h>
+ #include <linux/libnvdimm.h>
++#define MSG_SPLICE_PAGES 0x8000000
+ 
+ #include "drbd_int.h"
+ #include "drbd_meta_data.h"
+--- drbd_actlog.c
++++ /tmp/cocci-output-859393-ff45f0-drbd_actlog.c
+@@ -10,6 +10,7 @@
+ #include <linux/crc32c.h>
+ #include <linux/drbd.h>
+ #include <linux/dynamic_debug.h>
++#define MSG_SPLICE_PAGES 0x8000000
+ #include "drbd_int.h"
+ #include "drbd_meta_data.h"
+ #include "drbd_dax_pmem.h"
